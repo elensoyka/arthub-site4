@@ -35,9 +35,4 @@ export async function saveFrame(job,frame,caption) {
   });
   Object.assign(job,next);
 }
-export async function saveVoice(job,seg){
-  const next={...job,voice:job.voice+1,updated:Date.now()};
-  await transact(["jobs","voice"],"readwrite",s=>{s("voice").put({...seg,job:job.id,n:job.voice});s("jobs").put(next)});
-  Object.assign(job,next);
-}
 export const saveText=(type,record)=>transact([type],"readwrite",s=>s(type).put(record));

@@ -148,7 +148,14 @@ async function processJob(){
   }catch(e){if(ac.signal.aborted)status("Приостановлено. Результаты сохранены.");else showError(e);}
   finally{if(worker)await worker.terminate().catch(()=>{});if(v)releaseVideo(v);controller=null;$("progressBox").hidden=true;await render();}
 }
-$("start").onclick=()=>processJob().catch(showError);
+$("start").onclick=()=>{
+  if(controller||!source||job?.complete||!navigator.locks){processJob().catch(showError);return;}
+  const key=fingerprint(options());
+  navigator.locks.request("motion-lab:"+key,{ifAvailable:true},async lock=>{
+    if(!lock){status("Этот сеанс уже обрабатывается в другой вкладке.");return;}
+    if(source&&fingerprint(options())===key)await processJob();
+  }).catch(showError);
+};
 $("export").onclick=()=>{
   if(!job)return;const j=job;modal("Экспорт результатов");const count=Math.ceil(j.frames/partSize);const part=element("select");
   if(count>1){body.append(element("p","Для экономии памяти PDF и ZIP разделены на части по "+partSize+" кадра."));for(let i=0;i<count;i++){const o=element("option","Кадры "+(i*partSize+1)+"–"+Math.min(j.frames,(i+1)*partSize));o.value=i;part.append(o);}body.append(part);}
