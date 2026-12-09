@@ -1,6 +1,6 @@
 import {icon,icons} from "./icons.js";
 import {getJob,listJobs,putJob,rows,saveFrame,saveText,transact} from "./store.js";
-import {time,bound,eventOnce,seekTo,decoder,releaseVideo,drawFrame,jpeg,createOcr} from "./media.js";
+import {time,bound,eventOnce,seekTo,decoder,releaseVideo,drawFrame,jpeg,createOcr} from "./media.js?v=2";
 import {captionImage} from "./caption-image.js";
 import {makeExport,partSize} from "./export.js";
 const $=id=>document.getElementById(id), player=$("player"),dialog=$("dialog"),body=$("dialogBody");
@@ -9,7 +9,7 @@ function element(tag,text,cls){const node=document.createElement(tag);if(text!==
 function btn(text,fn,cls){const b=element("button",text,cls);b.onclick=()=>Promise.resolve(fn()).catch(showError);return b;}
 function status(text){$("status").textContent=text;}
 function showError(e){const message=e?.name==="QuotaExceededError"?"Свободная память браузера закончилась. Экспортируйте сохранённые кадры и освободите место в истории.":e?.message||String(e);status(message);if(dialog.open)body.append(element("p",message));}
-let source,job,controller,opening=false,tab="frames",page=0,renderVersion=0,gridUrls=[],dialogUrls=[],exporting=false,attachJob,presetTimer;
+let source,job,controller,opening=false,tab="frames",page=0,renderVersion=0,gridUrls=[],dialogUrls=[],exporting=false,sourceLoad,presetTimer;
 const pageSize=12;
 const demoURL=new URL("./media/lesson.mp4",import.meta.url).href;
 const inputs=["interval","ocr","lang","area","cropTop","cropBottom","speech","voiceLang"];
@@ -32,7 +32,12 @@ function showCrop(){
 }
 function syncUi(){
   const running=!!controller;
-  for(const id of [...inputs,"history","open","backDemo"])$(id).disabled=running||opening;
+  for(const id of [...inputs,"history","backDemo"])$(id).disabled=running||opening;
+  for(const id of ["file","fileAny","resumeFile"])$(id).disabled=running;
+  $("fileLimit").textContent=running?"Чтобы выбрать другое видео, приостановите обработку.":"До 700 МБ на файл";
+  const resumeOnly=!source&&!!job&&!opening;
+  $("start").hidden=resumeOnly;
+  $("resumePick").hidden=!resumeOnly;
   $("start").disabled=opening||(!source&&!job)||exporting;
   $("start").querySelector("span").textContent=running?"Приостановить":!source&&job?"Выбрать исходное видео":job&&!job.complete&&source&&job.id===fingerprint(options())?"Продолжить обработку":job?.complete&&source&&job.id===fingerprint(options())?"Показать результаты":"Извлечь кадры";
   $("export").disabled=running||!job?.frames||exporting;
@@ -42,7 +47,7 @@ function modal(title){if(dialog.open)dialog.close();$("dialogTitle").textContent
 function linkBlob(blob,name,label){const url=URL.createObjectURL(blob);dialogUrls.push(url);const a=element("a",label);a.href=url;a.download=name;a.className="primary";return a;}
 dialog.addEventListener("close",()=>{const urls=dialogUrls.splice(0);setTimeout(()=>urls.forEach(u=>URL.revokeObjectURL(u)),5000)});
 $("close").onclick=()=>dialog.close();
-$("help").onclick=()=>{modal("Как работать с записью");for(const s of ["1. Откройте MP4, MOV или WebM из файлов на телефоне или iPad. Запись должна воспроизводиться в этом браузере.","2. Включите субтитры в кадре и укажите язык. Если YouTube занимает часть экрана, выберите «Настроить…» и ограничьте область двумя ползунками.","3. Запустите извлечение. Интервал задаёт и частоту OCR. Для коротких реплик выберите одну секунду. Оставьте вкладку открытой.","4. Просмотрите результаты и исправьте текст нажатием «Править». Экспортируйте JPEG, PDF, SRT или архив для Motion Lab.","История хранится в этом браузере. После перезагрузки для продолжения откройте тот же файл. Для речи при первом использовании понадобится около 65–70 МБ загрузки. Модель работает на устройстве."])body.append(element("p",s));};
+$("help").onclick=()=>{modal("Как работать с записью");for(const s of ["1. Нажмите «Открыть видео» и выберите файл до 700 МБ. Можно открыть MP4, MOV или WebM из галереи или файлов на телефоне и iPad. Запись должна воспроизводиться в этом браузере.","2. Включите субтитры в кадре и укажите язык. Если YouTube занимает часть экрана, выберите «Настроить…» и ограничьте область двумя ползунками.","3. Запустите извлечение. Интервал задаёт и частоту OCR. Для коротких реплик выберите одну секунду. Оставьте вкладку открытой.","4. Просмотрите результаты и исправьте текст нажатием «Править». Экспортируйте JPEG, PDF, SRT или архив для Motion Lab.","История хранится в этом браузере. После перезагрузки для продолжения откройте тот же файл. Для речи при первом использовании понадобится около 65–70 МБ загрузки. Модель работает на устройстве."])body.append(element("p",s));};
 $("workspaceNav").onclick=()=>{dialog.close();window.scrollTo({top:0,behavior:"smooth"})};
 async function showHistory(){
   modal("История на устройстве");const jobs=(await listJobs()).sort((a,b)=>b.updated-a.updated);
@@ -75,28 +80,91 @@ async function play(){if(!source)return;if(player.paused)await player.play();els
 $("play").onclick=$("stagePlay").onclick=()=>play().catch(showError);player.onclick=()=>play().catch(showError);
 $("seek").oninput=()=>{if(source&&!opening)player.currentTime=+$("seek").value;};
 $("full").onclick=async()=>{try{if(document.fullscreenElement)await document.exitFullscreen();else if(player.requestFullscreen)await player.requestFullscreen();else if(player.webkitEnterFullscreen)player.webkitEnterFullscreen();else status("Полный экран недоступен в этом браузере.");}catch(e){showError(e);}};
+const maxVideoBytes=700_000_000;
+function fileNotice(text,isError=false){
+  $("fileNotice").textContent=text;
+  $("fileNotice").dataset.error=String(isError);
+}
+function sizeLabel(bytes){
+  return (bytes/1_000_000).toLocaleString("ru",{maximumFractionDigits:1})+" МБ";
+}
 async function openSource(file,wanted=null){
-  if(controller||opening)return;opening=true;status("");syncUi();player.pause();
-  const old=source;job=null;page=0;tab="frames";
-  const demo=!file;const name=demo?"Бумажный веер":file.name;
-  source={name,demo,file,url:demo?demoURL:URL.createObjectURL(file),key:demo?"demo-1":[file.name,file.size,file.lastModified].join(":")};
+  if(controller)return;
+  if(file && (!file.size || file.size>maxVideoBytes)){
+    const reason=file.size?"Размер превышает предел 700 МБ.":"Файл пуст. Выберите исходную запись.";
+    fileNotice(file.name+" · "+reason,true);
+    return;
+  }
+  sourceLoad?.abort();
+  const load=new AbortController();
+  sourceLoad=load;
+  opening=true;
+  const old=source;
+  const demo=!file;
+  const name=file?.name||"Бумажный веер";
+  const candidate={name,demo,file,url:demo?demoURL:URL.createObjectURL(file),key:demo?"demo-1":[file.name,file.size,file.lastModified].join(":")};
+  source=candidate;
+  job=null;page=0;tab="frames";
+  status("");
+  fileNotice(file?"Открываю "+name+" · "+sizeLabel(file.size)+"…":"");
+  $("filename").textContent=name;
+  $("meta").textContent=file?"Чтение сведений о видео…":"Демонстрационный ролик";
+  $("demoBadge").textContent=demo?"Демо":"Ваш файл";
+  $("backDemo").hidden=demo;
+  void render().catch(showError);
+  player.pause();
   try{
-    const wait=eventOnce(player,"loadedmetadata");if(demo)player.poster="./media/poster.jpg";else player.removeAttribute("poster");
-    player.src=source.url;player.load();await wait;
-    if(!Number.isFinite(player.duration)){const done=eventOnce(player,"seeked");player.currentTime=1e10;await done;await seekTo(player,0);}
-    if(!player.duration||!Number.isFinite(player.duration))throw Error("В файле не указана длительность видео.");
-    $("demoBadge").textContent=demo?"Демо":"Ваш файл";$("filename").textContent=name;
-    $("meta").textContent=[demo?"Демонстрационный ролик":"Исходное видео",player.videoWidth+" × "+player.videoHeight,time(player.duration),file?(file.size/1048576).toFixed(1)+" МБ":"MP4"].join(" · ");
-    $("backDemo").hidden=demo;
-    if(demo)await seekTo(player,4.07);
-    if(wanted&&wanted.key===source.key){job=wanted;loadOptions(job.options);}
-    else{job=await getJob(fingerprint(options()));if(wanted)status("Открыт другой файл. Можно начать новый сеанс.");}
+    const wait=eventOnce(player,"loadedmetadata",file?120000:18000,load.signal);
+    if(demo)player.poster="./media/poster.jpg";else player.removeAttribute("poster");
+    player.src=candidate.url;player.load();await wait;
+    if(!Number.isFinite(player.duration)){
+      const done=eventOnce(player,"seeked",60000,load.signal);
+      player.currentTime=1e10;
+      await done;await seekTo(player,0,load.signal);
+    }
+    if(!player.videoWidth||!player.videoHeight)throw Error("В файле не найдена видеодорожка, которую может воспроизвести этот браузер.");
+    if(!(player.duration>0)||!Number.isFinite(player.duration))throw Error("Не удалось определить длительность видео.");
+    $("meta").textContent=[demo?"Демонстрационный ролик":"Исходное видео",player.videoWidth+" × "+player.videoHeight,time(player.duration),file?sizeLabel(file.size):"MP4"].join(" · ");
+    if(demo)await seekTo(player,4.07,load.signal);
+    if(file)fileNotice(name+" · "+sizeLabel(file.size)+" · готово к извлечению");
+    if(wanted && wanted.key===candidate.key){
+      job=wanted;loadOptions(job.options);
+    }else{
+      // History lookup is independent of media decoding.
+      const saved=await bound(getJob(fingerprint(options())),4000,"Браузер медленно открывает историю.").catch(()=>null);
+      if(load.signal.aborted)return;
+      job=saved;
+      if(wanted)status("Открыт другой файл. Можно начать новый сеанс.");
+    }
     if(job)status(job.complete?"Результаты восстановлены из истории.":"Готово к продолжению с сохранённого кадра.");
     clock();
-  }catch(e){if(!source.demo)URL.revokeObjectURL(source.url);source=null;releaseVideo(player);$("backDemo").hidden=false;$("filename").textContent=name;$("meta").textContent="Не удалось открыть сеанс";showError(e);}
-  finally{if(old&&!old.demo)URL.revokeObjectURL(old.url);opening=false;playUi();await render();}
+  }catch(e){
+    if(load.signal.aborted)return;
+    releaseVideo(player);
+    if(!candidate.demo)URL.revokeObjectURL(candidate.url);
+    source=null;
+    $("backDemo").hidden=false;
+    $("meta").textContent="Не удалось открыть видео";
+    if(file)fileNotice(name+" · "+e.message,true);
+    showError(e);
+  }finally{
+    if(old&&!old.demo)URL.revokeObjectURL(old.url);
+    if(!load.signal.aborted){
+      opening=false;sourceLoad=null;playUi();await render();
+    }
+  }
 }
-$("open").onclick=()=>{attachJob=null;$("file").click()};$("file").onchange=()=>{const f=$("file").files[0];$("file").value="";if(f)openSource(f,attachJob).catch(showError);attachJob=null;};
+const pickerIds=["file","fileAny","resumeFile"];
+function readSelection(input){
+  const selected=input.files[0];
+  if(!selected)return;
+  const wanted=!source?job:null;
+  input.value="";
+  openSource(selected,wanted).catch(showError);
+}
+for(const id of pickerIds){
+  $(id).addEventListener("change",event=>readSelection(event.currentTarget));
+}
 $("backDemo").onclick=()=>openSource(null).catch(showError);
 const stage=$("stage");stage.ondragover=e=>{e.preventDefault();if(!controller)$("dropHint").hidden=false;};stage.ondragleave=()=>$("dropHint").hidden=true;stage.ondrop=e=>{e.preventDefault();$("dropHint").hidden=true;const f=e.dataTransfer.files[0];if(f)openSource(f).catch(showError);};
 for(const id of inputs)$(id).addEventListener("input",async()=>{
@@ -107,7 +175,7 @@ for(const id of inputs)$(id).addEventListener("input",async()=>{
 function report(job,n,total,compact){$("progress").value=n/total;status((compact?"Малые фрагменты · ":"")+"Кадр "+n+" из "+total+" · "+time(Math.min(n*job.options.interval,job.duration)));}
 async function processJob(){
   if(controller){controller.abort();status("Завершаю текущий кадр…");return;}
-  if(!source){attachJob=job;$("file").click();return;}
+  if(!source||opening)return;
   if(job?.complete){document.querySelector(".results").scrollIntoView({behavior:"smooth"});return;}
   const opts=options(),id=fingerprint(opts),ac=new AbortController();controller=ac;player.pause();$("roi").hidden=true;
   $("progressBox").hidden=false;$("progress").value=0;syncUi();let v,worker;
@@ -167,4 +235,6 @@ $("export").onclick=()=>{
   add("Пакет Motion Lab · ZIP","Кадры JPEG, текст, SRT и JSON с таймкодами","zip");add("Листы кадров · PDF","A4 · один кадр с таймкодом и текстом на странице","pdf");
   for(const [track,title] of [["captions","Субтитры OCR"],["voice","Речь Whisper"]])if(j[track]){add(title+" · SRT","Текст с таймкодами","srt",track);add(title+" · TXT","Текст для редактирования","txt",track);}
 };
-icons();syncOptions();render().catch(showError);openSource(null).catch(showError);
+icons();syncOptions();render().catch(showError);
+const earlySelection=pickerIds.map($).find(input=>input.files.length);
+if(earlySelection)readSelection(earlySelection);else openSource(null).catch(showError);
