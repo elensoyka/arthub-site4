@@ -1,0 +1,52 @@
+export function time(t,decimal=false){
+  const ms=Math.max(0,Math.round((Number(t)||0)*1000)),s=Math.floor(ms/1000);
+  const h=Math.floor(s/3600),m=Math.floor(s/60)%60,sec=s%60;
+  return (h?String(h).padStart(2,"0")+":":"")+String(m).padStart(2,"0")+":"+String(sec).padStart(2,"0")+(decimal?"."+String(ms%1000).padStart(3,"0"):"");
+}
+export function bound(task,ms,label){
+  let timer;
+  return Promise.race([task,new Promise((_,reject)=>timer=setTimeout(()=>reject(Error(label)),ms))]).finally(()=>clearTimeout(timer));
+}
+export function eventOnce(el,name,ms=18000){
+  return new Promise((resolve,reject)=>{
+    const clean=()=>{clearTimeout(timer);el.removeEventListener(name,ok);el.removeEventListener("error",bad)};
+    const ok=()=>{clean();resolve()};const bad=()=>{clean();reject(Error("Браузер не смог декодировать эту запись. Попробуйте MP4 с видео H.264."))};
+    const timer=setTimeout(()=>{clean();reject(Error("Браузер не успел прочитать кадр. Откройте вкладку на переднем плане и повторите."))},ms);
+    el.addEventListener(name,ok,{once:true});el.addEventListener("error",bad,{once:true});
+  });
+}
+export async function seekTo(video,t){
+  t=Math.max(0,Math.min(t,video.duration-.0001));
+  if(Math.abs(video.currentTime-t)<.0005 && video.readyState>=2 && !video.seeking)return;
+  const wait=eventOnce(video,"seeked");video.currentTime=t;await wait;
+}
+export async function decoder(url){
+  const v=document.createElement("video");v.muted=true;v.playsInline=true;v.preload="auto";
+  const meta=eventOnce(v,"loadedmetadata");v.src=url;v.load();
+  try{
+    await meta;
+    if(!Number.isFinite(v.duration)){const wait=eventOnce(v,"seeked");v.currentTime=1e10;await wait;await seekTo(v,0);}
+    if(!Number.isFinite(v.duration)||v.duration<=0)throw Error("Не удалось определить длительность файла.");
+    if(v.readyState<2){const wait=eventOnce(v,"loadeddata");await wait;}
+    return v;
+  }catch(e){releaseVideo(v);throw e;}
+}
+export function releaseVideo(v){v.pause();v.removeAttribute("src");v.load();}
+export function drawFrame(v,maxSide){
+  const scale=Math.min(1,maxSide/Math.max(v.videoWidth,v.videoHeight));
+  const c=document.createElement("canvas");c.width=Math.max(1,Math.round(v.videoWidth*scale));c.height=Math.max(1,Math.round(v.videoHeight*scale));
+  const ctx=c.getContext("2d",{alpha:false,willReadFrequently:true});if(!ctx)throw Error("Недостаточно памяти для кадра.");
+  let frame;
+  try{if(typeof VideoFrame!=="undefined"){frame=new VideoFrame(v,{timestamp:Math.round(v.currentTime*1e6)});ctx.drawImage(frame,0,0,c.width,c.height);}else ctx.drawImage(v,0,0,c.width,c.height);}
+  catch{ctx.drawImage(v,0,0,c.width,c.height);}
+  finally{frame?.close();}
+  return c;
+}
+export const jpeg=canvas=>new Promise((resolve,reject)=>canvas.toBlob(b=>b?resolve(b):reject(Error("Недостаточно памяти для сохранения кадра.")),"image/jpeg",.87));
+export async function createOcr(lang){
+  if(!window.Tesseract)throw Error("Не загрузился модуль распознавания. Обновите страницу.");
+  const base=new URL("./vendor/",location.href).href;
+  const worker=await bound(Tesseract.createWorker(lang,1,{workerPath:base+"worker.min.js",corePath:base+"tesseract-core-lstm.wasm.js",langPath:base,workerBlobURL:false,errorHandler:()=>{}}),90000,"Не удалось загрузить словарь OCR. Проверьте соединение и повторите.");
+  await worker.setParameters({tessedit_pageseg_mode:"6",preserve_interword_spaces:"0"});
+  return worker;
+}
