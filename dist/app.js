@@ -6,6 +6,7 @@ import {makeExport,partSize} from "./export.js";
 import {openAIAnalysis} from "./ai-analysis.js";
 import {samplingPlan,auditCoverage,researchManifest} from "./research-pipeline.mjs";
 import {saveCapturedFrame,saveOcrFrame} from "./store.js";
+import {buildLocalDraft,openLocalDraft} from "./local-draft-ui.js";
 const $=id=>document.getElementById(id), player=$("player"),dialog=$("dialog"),body=$("dialogBody");
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 function element(tag,text,cls){const node=document.createElement(tag);if(text!==undefined)node.textContent=text;if(cls)node.className=cls;return node;}
@@ -46,6 +47,8 @@ function syncUi(){
   $("export").disabled=running||!job?.frames||exporting;
   $("aiAnalyze").disabled=running||!job?.coverage?.verified||exporting;
   $("researchPackage").disabled=running||!job?.research||exporting;
+  $("localDraft").disabled=running||!job?.research?.coverage?.verified||exporting;
+  $("localFixture").disabled=running||exporting;
   const info=$("coverageInfo");info.hidden=!job;
   if(job){const plan=samplingPlan(job.duration,job.options.interval);info.textContent="Кадры: "+job.frames+" / "+plan.count+" · видео "+time(job.duration)+" · "+(job.coverage?.verified?"вся сетка времени проверена, последний кадр "+time(job.coverage.last,true):"полнота ещё не подтверждена")+(job.textNotes?.length?" · "+job.textNotes.join(" · "):"");}
   document.querySelectorAll("[data-tab]").forEach(b=>{b.querySelector("b").textContent=job?.[b.dataset.tab]||0;b.setAttribute("aria-selected",String(b.dataset.tab===tab));});
@@ -250,6 +253,7 @@ async function processJob(){
       status("Формирую пакет исследования всего урока…");
       const [cc,voice]=await Promise.all([rows("captions",id),rows("voice",id)]);
       job.research=researchManifest(job,audit,cc,voice);
+      try{job.localDraft=buildLocalDraft(job.research);job.research.stages.interpretation="local_text_hints_only";job.research.stages.atlasComparison="partial_reference_index";job.research.stages.geometry=job.localDraft.candidates.length?"template_drafts":"no_supported_candidates";job.research.stages.kinematics=job.localDraft.candidates.length?"sampled_template_checks":"not_run";job.research.stages.publication="review_required";}catch(e){job.textNotes.push("Черновики: "+e.message);delete job.localDraft;}
       job.complete=audit.verified&&(!opts.ocr||job.ocrDone===total)&&(!opts.speech||job.speechDone);
       job.updated=Date.now();await putJob(job);
       status((job.complete?"Готово. ":"Кадры готовы, текст неполный. ")+job.frames+" из "+total+" кадров · последний "+time(audit.last,true)+" / "+time(job.duration,true)+" · "+job.research.segments.length+" фрагментов · пакет исследования сохранён. "+job.textNotes.join(" "));
@@ -266,6 +270,8 @@ $("start").onclick=()=>{
   }).catch(showError);
 };
 $("aiAnalyze").onclick=()=>{if(job?.coverage?.verified)openAIAnalysis(job,{modal,body,linkBlob,dialog});};
+$("localDraft").onclick=()=>{if(job?.research)openLocalDraft(job,{modal,body,linkBlob});};
+$("localFixture").onclick=()=>openLocalDraft(null,{modal,body,linkBlob},true);
 $("researchPackage").onclick=()=>{
   if(!job?.research)return;const j=job,r=j.research;modal("Пакет исследования · бесплатно");
   body.append(element("p",r.coverage.seen+" / "+r.coverage.expected+" кадров · "+r.segments.length+" фрагментов · "+time(r.coverage.last,true)+" / "+time(r.source.duration,true)),element("p","Этот пакет содержит всю временную шкалу, ссылки на кадры, текст и список этапов. Он не содержит выдуманных 3D-моделей. Кредиты API не расходуются."),linkBlob(new Blob([JSON.stringify(r,null,2)],{type:"application/json"}),"motion-lab-lesson-evidence.json","Скачать JSON всего урока"),btn("Экспорт кадров и текста (ZIP по частям)",()=>$("export").click(),"outlined"));
