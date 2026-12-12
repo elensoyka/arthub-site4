@@ -36,7 +36,7 @@ async function getSignature(blob,canvas){
  }finally{img?.close?.();if(url)URL.revokeObjectURL(url);}
 }
 export async function scanVisualTimeline(job,readRows,{signal,onProgress=()=>{}}={}){
- const canvas=document.createElement("canvas");canvas.width=W;canvas.height=H;
+ const canvas=typeof document==="undefined"?new OffscreenCanvas(W,H):document.createElement("canvas");canvas.width=W;canvas.height=H;
  // 2.3KB per sampled frame; scan in small batches without retaining JPEGs.
  const signatures=[];const errors=[];
  try{
@@ -49,7 +49,7 @@ export async function scanVisualTimeline(job,readRows,{signal,onProgress=()=>{}}
     catch(e){errors.push({n:f.n,time:f.t,error:String(e.message||e)});}
    }
    onProgress(Math.min(from+16,job.frames),job.frames);
-   await new Promise(r=>setTimeout(r,15));
+   // Each bitmap and IndexedDB read already yields to the event loop.
   }
   const result=selectEvidence(signatures);
   return {...result,scanned:signatures.length,expected:job.frames,complete:signatures.length===job.frames,errors,method:"RGB thumbnail difference; camera motion, subtitles and lighting can trigger false changes",semanticRecognition:false};

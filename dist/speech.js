@@ -1,4 +1,4 @@
-const BUNNY = 'https://cdn.jsdelivr.net/npm/mediabunny@1.30.1/dist/bundles/mediabunny.min.mjs';
+const BUNNY = './vendor/mediabunny.mjs';
 const RATE = 16000;
 
 function check(signal) {
@@ -119,7 +119,7 @@ export async function transcribe(file, {language='en', onProgress=()=>{}, onSegm
   onProgress('Открываю звуковую дорожку…');
   let bunny;
   try { bunny = await import(BUNNY); }
-  catch { throw Error('Для первого запуска речи нужен доступ к cdn.jsdelivr.net. Подключитесь к интернету и повторите.'); }
+  catch { throw Error('Не удалось открыть модуль чтения звука. Обновите страницу и повторите.'); }
   check(signal);
   const input = new bunny.Input({formats:bunny.ALL_FORMATS, source:new bunny.BlobSource(file, {maxCacheSize:2 * 1024 * 1024})});
   const cancelRead = () => input.dispose();

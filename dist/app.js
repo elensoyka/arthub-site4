@@ -1,19 +1,101 @@
+import {waitForReturn,runStage,rememberRun,pendingRun,recoveryKind,createScreenKeeper} from "./background.mjs";
 import {icon,icons} from "./icons.js";
-import {getJob,listJobs,putJob,rows,saveFrame,saveText,transact} from "./store.js";
-import {time,bound,eventOnce,seekTo,decoder,releaseVideo,drawFrame,jpeg,createOcr} from "./media.js?v=2";
-import {captionImage} from "./caption-image.js";
+import {getJob,listJobs,putJob,rows,saveText,transact} from "./store.js";
+import {time,bound,eventOnce,seekTo,decoder,releaseVideo,drawFrame,jpeg,createOcr} from "./media.js?v=10";
+import {captionImage} from "./caption-image.js?v=10";
 import {inspectExport,makeExport,srt} from "./export.js?v=9";
 import {packageLesson,lessonPlan} from "./chatgpt-export.mjs";
 import {openAIAnalysis} from "./ai-analysis.js";
 import {samplingPlan,auditCoverage,researchManifest} from "./research-pipeline.mjs?v=9";
 import {saveCapturedFrame,saveOcrFrame} from "./store.js";
 import {buildLocalDraft,openLocalDraft} from "./local-draft-ui.js";
-import {scanVisualTimeline} from "./visual-timeline.mjs";
+import {scanVisualTimeline} from "./visual-timeline.mjs?v=10";
 const $=id=>document.getElementById(id), player=$("player"),dialog=$("dialog"),body=$("dialogBody");
-const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 function element(tag,text,cls){const node=document.createElement(tag);if(text!==undefined)node.textContent=text;if(cls)node.className=cls;return node;}
 function btn(text,fn,cls){const b=element("button",text,cls);b.onclick=()=>Promise.resolve(fn()).catch(showError);return b;}
-function status(text){$("status").textContent=text;}
+let hiddenStart=null,hiddenCount=0,readyAway=false,lastStatus="",progressValue=0;
+const titleBase=document.title;
+function status(text){
+  lastStatus=text;
+  if(!document.hidden)$("status").textContent=text;
+}
+const keepScreen=createScreenKeeper(navigator.wakeLock,state=>{
+  $("screenInfo").textContent=state==="held"?"Экран остаётся включённым, пока видна вкладка.":state==="unavailable"?
+    "Браузер не разрешил удерживать экран включённым.":"Только при видимой вкладке. Увеличивает расход батареи.";
+});
+function syncScreen(){void keepScreen(!!controller&&$("keepScreen").checked&&!document.hidden);}
+$("keepScreen").onchange=syncScreen;
+function units(){return (job?.frames||0)+(job?.ocrDone||0);}
+function updateProgress(n,total,text){
+  progressValue=n/total;
+  if(!document.hidden)$("progress").value=progressValue;
+  status(text);
+}
+function activity(text){$("backgroundInfo").textContent=text;}
+function showResults(){
+  document.querySelector(".results").scrollIntoView({behavior:"smooth",block:"start"});
+}
+function onVisibility(){
+  syncScreen();
+  if(document.hidden){
+    if(controller&&hiddenStart===null)hiddenStart=units();
+    return;
+  }
+  if(hiddenStart!==null){hiddenCount+=Math.max(0,units()-hiddenStart);hiddenStart=null;}
+  if(readyAway){
+    readyAway=false;rememberRun(null);
+    activity("Урок готов. Обработка завершилась в фоне, можно скачать ZIP.");
+    showResults();
+  }else if(controller){
+    activity(hiddenCount?"Во время сворачивания обработка продолжалась. Прогресс сохранён.":"Обработка продолжается с сохранённого места.");
+  }
+  $("status").textContent=lastStatus;
+  $("progress").value=progressValue;
+  void render().catch(showError);
+}
+document.addEventListener("visibilitychange",onVisibility);
+document.addEventListener("resume",onVisibility);
+window.addEventListener("pageshow",e=>{if(e.persisted)onVisibility();});
+const backgroundHint="При сворачивании работа продолжится, пока это разрешает браузер.";
+function beginRun(id){
+  hiddenCount=0;hiddenStart=document.hidden?units():null;readyAway=false;
+  progressValue=0;rememberRun(id);syncScreen();
+  activity("Фоновая обработка включена. Прогресс сохраняется на устройстве.");
+  document.title="Обработка · "+titleBase;
+}
+function endRun(complete){
+  syncScreen();
+  readyAway=complete&&document.hidden;
+  if(!readyAway)rememberRun(null);
+  document.title=complete?"Готово · "+titleBase:titleBase;
+  activity(complete&&hiddenCount?"Обработка продолжалась в фоне. Урок готов.":backgroundHint);
+}
+let lastRender=0;
+function refreshProgress(){
+  if(document.hidden)return;
+  const now=performance.now();
+  if(now-lastRender<650)return;
+  lastRender=now;
+  // Rendering thumbnails must never be a prerequisite for the next frame.
+  void render().catch(showError);
+}
+async function backgroundStage(stage,ac,params){
+  const id=job.id;
+  try{
+    return await runStage(stage,job,{...params,signal:ac.signal});
+  }catch(error){
+    if(ac.signal.aborted||error.name==="QuotaExceededError")throw error;
+    // A missing codec, nested worker, or OffscreenCanvas must not lose work.
+    return null;
+  }finally{
+    if(stage!=="timeline"){
+      const saved=await getJob(id);
+      if(!saved)throw Error("Не удалось восстановить обработку из истории.");
+      job=saved;
+    }
+  }
+}
+
 function showError(e){const message=e?.name==="QuotaExceededError"?"Свободная память браузера закончилась. Экспортируйте сохранённые кадры и освободите место в истории.":e?.message||String(e);status(message);if(dialog.open)body.append(element("p",message));}
 let source,job,controller,opening=false,tab="frames",page=0,renderVersion=0,gridUrls=[],dialogUrls=[],exporting=false,sourceLoad,presetTimer;
 const pageSize=12;
@@ -41,17 +123,22 @@ function syncUi(){
   for(const id of [...inputs,"history","backDemo"])$(id).disabled=running||opening;
   for(const id of ["file","fileAny","resumeFile"])$(id).disabled=running;
   $("fileLimit").textContent=running?"Чтобы выбрать другое видео, приостановите обработку.":"Без установленного лимита · обработка на устройстве";
-  const resumeOnly=!source&&!!job&&!opening;
+  const resumeOnly=!source&&!!job&&!job.complete&&!opening&&!running&&!canFinishSaved();
   $("start").hidden=resumeOnly;
   $("resumePick").hidden=!resumeOnly;
   $("start").disabled=opening||(!source&&!job)||exporting;
-  $("start").querySelector("span").textContent=running?"Приостановить":!source&&job?"Выбрать исходное видео":job&&!job.complete&&source&&job.id===fingerprint(options())?"Продолжить обработку":job?.complete&&job?.coverage?.verified&&source&&job.id===fingerprint(options())?"Показать результаты":"Извлечь кадры";
+  $("start").querySelector("span").textContent=running?"Приостановить":!source&&job?.complete?"Показать результаты":!source&&canFinishSaved()?"Продолжить обработку":!source&&job?"Выбрать исходное видео":job&&!job.complete&&source&&job.id===fingerprint(options())?"Продолжить обработку":job?.complete&&job?.coverage?.verified&&source&&job.id===fingerprint(options())?"Показать результаты":"Извлечь кадры";
   $("chatgptExport").disabled=$("export").disabled=running||opening||!job?.frames||exporting;
   $("aiAnalyze").disabled=running||!job?.coverage?.verified||exporting;
   $("researchPackage").disabled=running||!job?.research||exporting;
   $("localDraft").disabled=running||!job?.research?.coverage?.verified||exporting;
   $("localFixture").disabled=running||exporting;
   const info=$("coverageInfo");info.hidden=!job;
+  const engines=[];
+  if(job?.captureEngine)engines.push("Кадры — "+({webcodecs:"WebCodecs в отдельном потоке",native:"видеоплеер",mixed:"WebCodecs и видеоплеер"})[job.captureEngine]);
+  if(job?.ocrEngine)engines.push("Субтитры — "+(job.ocrEngine==="worker"?"фоновый OCR":"совместимый режим OCR"));
+  $("engineInfo").textContent=engines.join(". ");
+  $("engineInfo").hidden=!engines.length;
   if(job){const plan=lessonPlan(job);info.textContent="Кадры: "+job.frames+" / "+plan.count+" · видео "+time(job.duration)+" · "+(job.coverage?.verified?"вся сетка времени проверена, последний кадр "+time(job.coverage.last,true):plan.legacy&&job.complete?"таймкоды будут проверены при экспорте":"полнота ещё не подтверждена")+(job.textNotes?.length?" · "+job.textNotes.join(" · "):"");}
   document.querySelectorAll("[data-tab]").forEach(b=>{b.querySelector("b").textContent=job?.[b.dataset.tab]||0;b.setAttribute("aria-selected",String(b.dataset.tab===tab));});
 }
@@ -67,24 +154,25 @@ function modal(title){
 function linkBlob(blob,name,label){const url=URL.createObjectURL(blob);dialogUrls.push(url);const a=element("a",label);a.href=url;a.download=name;a.className="primary";return a;}
 dialog.addEventListener("close",()=>{if(!dialog.open)releaseDialogUrls()});
 $("close").onclick=()=>dialog.close();
-$("help").onclick=()=>{modal("Как работать с записью");for(const s of ["1. Нажмите «Открыть видео» и выберите видео любого размера, который поддерживает ваш браузер и устройство. Большие файлы обрабатываются порциями. Сохраняйте исходник для продолжения. Можно открыть MP4, MOV или WebM из галереи или файлов на телефоне и iPad. Запись должна воспроизводиться в этом браузере.","2. Включите субтитры в кадре и укажите язык. Если YouTube занимает часть экрана, выберите «Настроить…» и ограничьте область двумя ползунками.","3. Запустите извлечение. Интервал задаёт и частоту OCR. Для коротких реплик выберите одну секунду. Оставьте вкладку открытой.","4. Просмотрите результаты и исправьте текст нажатием «Править». Чтобы передать урок целиком, нажмите «Скачать весь урок для ChatGPT · ZIP» в результатах. В архив войдут все извлечённые кадры с выбранным интервалом и распознанный текст. Прикрепите ZIP к сообщению в чате.","История хранится в этом браузере. После перезагрузки для продолжения откройте тот же файл. Для речи при первом использовании понадобится около 65–70 МБ загрузки. Модель работает на устройстве."])body.append(element("p",s));};
+$("help").onclick=()=>{modal("Как работать с записью");for(const s of ["1. Нажмите «Открыть видео» и выберите видео любого размера, который поддерживает ваш браузер и устройство. Большие файлы обрабатываются порциями. Сохраняйте исходник для продолжения. Можно открыть MP4, MOV или WebM из галереи или файлов на телефоне и iPad. Запись должна воспроизводиться в этом браузере.","2. Включите субтитры в кадре и укажите язык. Если YouTube занимает часть экрана, выберите «Настроить…» и ограничьте область двумя ползунками.","3. Запустите извлечение. Интервал задаёт и частоту OCR. Для коротких реплик выберите одну секунду. Можно свернуть вкладку. Если система приостановит браузер, обработка продолжится при возврате. Не закрывайте вкладку до завершения.","4. Просмотрите результаты и исправьте текст нажатием «Править». Чтобы передать урок целиком, нажмите «Скачать весь урок для ChatGPT · ZIP» в результатах. В архив войдут все извлечённые кадры с выбранным интервалом и распознанный текст. Прикрепите ZIP к сообщению в чате.","История хранится в этом браузере. После перезагрузки экстрактор восстановит прерванную обработку. Для оставшихся кадров или аудио может понадобиться тот же файл. «Не гасить экран» работает только на видимой странице. Для речи при первом использовании понадобится около 65–70 МБ загрузки. Модель работает на устройстве."])body.append(element("p",s));};
 $("workspaceNav").onclick=()=>{dialog.close();window.scrollTo({top:0,behavior:"smooth"})};
 async function showHistory(){
   modal("История на устройстве");const jobs=(await listJobs()).sort((a,b)=>b.updated-a.updated);
   if(!jobs.length)body.append(element("p","Здесь будут сохранённые сеансы обработки."));
   for(const j of jobs){const box=element("div");const b=btn(j.name,async()=>{
-    dialog.close();job=j;if(source?.key!==j.key){if(source&&!source.demo)URL.revokeObjectURL(source.url);source=null;releaseVideo(player);player.removeAttribute("poster");$("filename").textContent=j.name;$("meta").textContent="Сохранённый сеанс";$("demoBadge").textContent="История";$("backDemo").hidden=false;}
-    loadOptions(j.options);page=0;tab="frames";status(j.complete?"Урок можно скачать в разделе «Результаты».":"Для проверки или продолжения откройте исходный файл.");await render();document.querySelector(".results").scrollIntoView({behavior:"smooth"});
+    dialog.close();waitingForFile=null;rememberRun(null);job=j;if(source?.key!==j.key){if(source&&!source.demo)URL.revokeObjectURL(source.url);source=null;releaseVideo(player);player.removeAttribute("poster");$("filename").textContent=j.name;$("meta").textContent="Сохранённый сеанс";$("demoBadge").textContent="История";$("backDemo").hidden=false;}
+    loadOptions(j.options);page=0;tab="frames";status(j.complete?"Урок можно скачать в разделе «Результаты».":canFinishSaved()?"Можно продолжить без исходного видео.":"Для продолжения откройте исходный файл.");await render();document.querySelector(".results").scrollIntoView({behavior:"smooth"});
   },"record");b.append(element("small",j.frames+" кадров · "+time(j.duration)+" · "+new Date(j.updated).toLocaleString("ru")));box.append(b);
   box.append(btn("Удалить сеанс",()=>{modal("Удалить сеанс?");body.append(element("p","Кадры и текст этого сеанса будут удалены из браузера."),btn("Удалить",async()=>{
     await transact(["jobs","frames","captions","voice"],"readwrite",s=>{s("jobs").delete(j.id);const range=IDBKeyRange.bound([j.id,0],[j.id,Number.MAX_SAFE_INTEGER]);for(const k of ["frames","captions","voice"])s(k).delete(range)});if(job?.id===j.id){job=null;await render();}await showHistory();},"outlined"),btn("Отмена",showHistory));},"linkish"));body.append(box);}
 }
 $("history").onclick=()=>showHistory().catch(showError);
 async function render(){
+  if(document.hidden)return;
   const revision=++renderVersion;const container=$("items");syncUi();
   const j=job,kind=tab,count=j?.[kind]||0;
   const list=count?await rows(kind,j.id,page*pageSize,(page+1)*pageSize-1):[];
-  if(revision!==renderVersion)return;
+  if(revision!==renderVersion||document.hidden)return;
   container.replaceChildren();gridUrls.forEach(u=>URL.revokeObjectURL(u));gridUrls=[];
   if(!list.length){const empty=element("div",undefined,"empty");const i=element("i");i.innerHTML=icon(({frames:"image",captions:"cc",voice:"mic"})[kind]);empty.append(i,element("strong",frameTitles[kind]),element("small",hints[kind]));container.append(empty);}
   else if(kind==="frames"){const grid=element("div",undefined,"framegrid");for(const f of list){const u=URL.createObjectURL(f.blob);gridUrls.push(u);const b=btn("",()=>{modal("Кадр · "+time(f.t,true));const img=element("img",undefined,"dialogimg");img.src=u;img.alt="Кадр "+time(f.t);const opts=element("div",undefined,"dialogopts");opts.append(linkBlob(f.blob,"frame-"+f.n+".jpg","Скачать JPEG"));if(source)opts.append(btn("Перейти к кадру",()=>{dialog.close();player.currentTime=f.t;player.scrollIntoView({block:"center",behavior:"smooth"})},"outlined"));body.append(img,opts);});const img=element("img");img.loading="lazy";img.alt="Кадр "+(f.n+1);img.src=u;b.append(img,element("span",time(f.t,true)));grid.append(b);}container.append(grid);}
@@ -115,6 +203,7 @@ async function openSource(file,wanted=null){
     fileNotice(file.name+" · "+reason,true);
     return;
   }
+  rememberRun(null);document.title=titleBase;activity(backgroundHint);
   sourceLoad?.abort();
   const load=new AbortController();
   sourceLoad=load;
@@ -180,7 +269,13 @@ function readSelection(input){
   if(!selected)return;
   const wanted=!source?job:null;
   input.value="";
-  openSource(selected,wanted).catch(showError);
+  const resume=waitingForFile;
+  openSource(selected,wanted).then(()=>{
+    if(resume&&job?.id===resume&&source?.file===selected){
+      waitingForFile=null;return launch();
+    }
+    if(source?.file===selected)waitingForFile=null;
+  }).catch(showError);
 }
 for(const id of pickerIds){
   $(id).addEventListener("change",event=>readSelection(event.currentTarget));
@@ -190,97 +285,196 @@ const stage=$("stage");stage.ondragover=e=>{e.preventDefault();if(!controller)$(
 for(const id of inputs)$(id).addEventListener("input",async()=>{
   if(id==="cropTop")$("cropTop").value=Math.min(+$("cropTop").value,+$("cropBottom").value-2);if(id==="cropBottom")$("cropBottom").value=Math.max(+$("cropBottom").value,+$("cropTop").value+2);
   syncOptions();if(["area","cropTop","cropBottom","ocr"].includes(id))showCrop();
-  if(source){const key=fingerprint(options());const j=await getJob(key).catch(()=>null);if(!source||key!==fingerprint(options()))return;job=j;page=0;status("");await render();}
+  if(source){const key=fingerprint(options());const j=await getJob(key).catch(()=>null);if(controller||!source||key!==fingerprint(options()))return;job=j;page=0;status("");await render();}
 });
-function report(job,n,total,compact){$("progress").value=n/total;const plan=samplingPlan(job.duration,job.options.interval);status("Этап 1/3 · "+(compact?"Малые фрагменты · ":"")+"Кадр "+n+" из "+total+" · "+time(plan.at(n-1),true)+" / "+time(job.duration,true));}
+function report(job,n,total,compact){const plan=samplingPlan(job.duration,job.options.interval);updateProgress(n,total,"Этап 1/3 · "+(compact?"Малые фрагменты · ":"")+"Кадр "+n+" из "+total+" · "+time(plan.at(n-1),true)+" / "+time(job.duration,true));}
 async function savedCanvas(blob){
   const url=URL.createObjectURL(blob);try{const img=new Image();img.src=url;await img.decode();const canvas=document.createElement("canvas");canvas.width=img.naturalWidth;canvas.height=img.naturalHeight;canvas.getContext("2d",{willReadFrequently:true}).drawImage(img,0,0);return canvas}finally{URL.revokeObjectURL(url)}
 }
-async function processJob(){
-  if(controller){controller.abort();status("Завершаю текущую операцию…");return;}
-  if(!source||opening)return;
-  const opts=options(),id=fingerprint(opts);
-  if(job?.complete&&job?.coverage?.verified&&job.id===id){document.querySelector(".results").scrollIntoView({behavior:"smooth"});return;}
-  const ac=new AbortController();controller=ac;player.pause();$("roi").hidden=true;$("progressBox").hidden=false;$("progress").value=0;syncUi();let v,worker;
+async function captureAll(ac,plan,file){
+  let compact=(navigator.deviceMemory||4)<=4||file.size>80*1048576;
+  let cap=compact?1600:2160;
+  const total=plan.count,opts=job.options;
+  status("Открываю видео для фоновой обработки…");
+  await backgroundStage("capture",ac,{file,cap,progress:({n,updated})=>{
+    job.frames=n;job.updated=updated;job.captureEngine="webcodecs";
+    report(job,n,total,compact);refreshProgress();
+  }});
+  if(job.frames===total||ac.signal.aborted)return;
+  // Native player fallback for codecs, edit lists and long still frames that
+  // cannot be sampled accurately in the worker. Resume at the first unsaved n.
+  let v;
+  job.captureEngine=job.frames&&job.captureEngine==="webcodecs"?"mixed":"native";
   try{
-    job=await getJob(id)||{id,key:source.key,name:source.name,options:opts,duration:player.duration,frames:0,captions:0,voice:0,ocrDone:0,speechTime:0,updated:Date.now()};
-    if(Math.abs(job.duration-player.duration)>.25)throw Error("Длительность исходника изменилась. Удалите только этот новый сеанс в Истории и откройте файл снова.");
+    for(let n=job.frames;n<total&&!ac.signal.aborted;n++){
+      const t=plan.at(n);let saved=false,lastError;
+      for(let attempt=0;attempt<3&&!saved&&!ac.signal.aborted;attempt++){
+        let canvas;
+        try{
+          if(!v)v=await decoder(source.url,ac.signal);
+          if(Math.abs(v.duration-job.duration)>.25)throw Error("Декодер сообщает другую длительность видео.");
+          await seekTo(v,t,ac.signal);
+          if(Math.abs(v.currentTime-t)>Math.min(.3,opts.interval/2))throw Error("Не удалось перейти к нужному таймкоду.");
+          canvas=drawFrame(v,cap);
+          const w=canvas.width,h=canvas.height,blob=await jpeg(canvas);
+          if(!ac.signal.aborted)await saveCapturedFrame(job,{n,t,end:plan.end(n),actualTime:v.currentTime,blob,w,h});
+          saved=true;
+        }catch(e){
+          lastError=e;if(v){releaseVideo(v);v=null;}
+          if(e.name==="QuotaExceededError")throw e;
+          if(ac.signal.aborted)break;
+          cap=Math.max(880,Math.floor(cap*.75));compact=true;
+          status("Повтор кадра "+(n+1)+" · "+time(t,true)+" / "+time(job.duration,true));
+        }finally{if(canvas)canvas.width=canvas.height=1;}
+      }
+      if(ac.signal.aborted)break;
+      if(!saved&&document.hidden){
+        // Some mobile video elements cannot seek while hidden. Wait only
+        // after native retries failed, then retry the same unsaved frame.
+        await waitForReturn(ac.signal);n--;continue;
+      }
+      if(!saved)throw Error("Остановлено на "+time(t,true)+". "+(lastError?.message||"Ошибка декодирования")+". Кадры сохранены. Нажмите «Продолжить обработку».");
+      report(job,n+1,total,compact);refreshProgress();
+    }
+  }finally{if(v)releaseVideo(v);}
+}
+async function readSubtitles(ac,plan){
+  const opts=job.options,total=plan.count;
+  status("Этап 2/3 · Распознаю субтитры на устройстве…");
+  function tick(n){
+    updateProgress(n,total,"Этап 2/3 · OCR "+n+" из "+total+" · "+time(plan.at(n-1),true));
+    refreshProgress();
+  }
+  await backgroundStage("ocr",ac,{progress:({n,updated,captions})=>{
+    job.ocrDone=n;job.updated=updated;job.captions=captions;job.ocrEngine="worker";tick(n);
+  }});
+  if(ac.signal.aborted||job.ocrDone===total)return;
+  const engine=await createOcr(opts.lang);
+  try{
+    job.ocrEngine="compatible";
+    for(let n=job.ocrDone||0;n<total&&!ac.signal.aborted;n++){
+      const [f]=await rows("frames",job.id,n,n);
+      let canvas,crop;
+      try{
+        canvas=await savedCanvas(f.blob);crop=captionImage(canvas,opts);
+        const {data}=await bound(engine.recognize(crop),90000,"OCR не завершился вовремя.");
+        if(ac.signal.aborted)break;
+        await saveOcrFrame(job,f,data.confidence>=30?data.text.trim():"");
+      }finally{if(canvas)canvas.width=canvas.height=1;if(crop)crop.width=crop.height=1;}
+      tick(n+1);
+    }
+  }finally{await engine.terminate().catch(()=>{});}
+}
+async function compareImages(ac){
+  const tick=(n,total)=>updateProgress(n,total,"Локальное сравнение изображений "+n+" из "+total);
+  return await backgroundStage("timeline",ac,{progress:({n})=>tick(n,job.frames)})||
+    await scanVisualTimeline(job,rows,{signal:ac.signal,onProgress:tick});
+}
+async function processJob(restored=null){
+  if(controller||(!source&&!restored)||opening)return;
+  const opts=restored?.options||options(),id=restored?.id||fingerprint(opts);
+  if(job?.complete&&job?.coverage?.verified&&job.id===id){showResults();return;}
+  const ac=new AbortController();controller=ac;player.pause();$("roi").hidden=true;$("progressBox").hidden=false;$("progress").value=0;
+  syncUi();beginRun(id);
+  let finished=false;
+  try{
+    const existing=await getJob(id);
+    if(!existing&&!source)throw Error("Сеанс больше не доступен в истории.");
+    if(existing?.complete&&existing.coverage?.verified){
+      job=existing;finished=true;status("Урок уже обработан. Можно скачать ZIP.");showResults();return;
+    }
+    job=existing||{id,key:source.key,name:source.name,options:opts,duration:player.duration,frames:0,captions:0,voice:0,ocrDone:0,speechTime:0,updated:Date.now()};
+    if(source&&Math.abs(job.duration-player.duration)>.25)throw Error("Длительность исходника изменилась. Откройте исходный файл снова.");
     job.complete=false;job.textNotes=[];await putJob(job);
     const plan=samplingPlan(job.duration,opts.interval),total=plan.count;
-    let compact=(navigator.deviceMemory||4)<=4||source.file?.size>80*1048576;
-    let group=compact?2:8,cap=compact?1600:2160;
-    if(job.frames<total){
-      for(let n=job.frames;n<total;n++){
-        if(ac.signal.aborted)break;
-        const t=plan.at(n),began=performance.now();let saved=false,lastError;
-        for(let attempt=0;attempt<3&&!saved&&!ac.signal.aborted;attempt++){
-          let canvas;
-          try{
-            if(!v)v=await decoder(source.url);
-            if(Math.abs(v.duration-job.duration)>.25)throw Error("Декодер сообщает другую длительность видео.");
-            await seekTo(v,t,ac.signal);
-            if(Math.abs(v.currentTime-t)>Math.min(.3,opts.interval/2))throw Error("Не удалось перейти к нужному таймкоду.");
-            canvas=drawFrame(v,cap);const w=canvas.width,h=canvas.height,blob=await jpeg(canvas);
-            await saveCapturedFrame(job,{n,t,end:plan.end(n),actualTime:v.currentTime,blob,w,h});saved=true;
-          }catch(e){lastError=e;if(v){releaseVideo(v);v=null;}if(e?.name==="QuotaExceededError"||ac.signal.aborted)break;cap=Math.max(880,Math.floor(cap*.75));group=1;compact=true;status("Повтор кадра "+(n+1)+" · "+time(t,true)+" / "+time(job.duration,true));}
-          finally{if(canvas)canvas.width=canvas.height=1;}
-        }
-        if(!saved&&!ac.signal.aborted)throw Error("Остановлено на "+time(t,true)+": "+(lastError?.message||"ошибка декодирования")+". Уже извлечённые кадры сохранены. Нажмите «Продолжить обработку».");
-        if(ac.signal.aborted)break;
-        if(performance.now()-began>1500){group=1;compact=true;}
-        report(job,n+1,total,compact);
-        if((n+1)%group===0||n+1===total){await render();await sleep(compact?75:15);}
-      }
-    }
-    if(v){releaseVideo(v);v=null;}
+    let file=source?.file;
+    if(source?.demo)file=await (await fetch(demoURL,{signal:ac.signal})).blob();
+    if(job.frames<total&&!ac.signal.aborted)await captureAll(ac,plan,file);
     if(ac.signal.aborted){status("Приостановлено. Кадры сохранены.");return;}
     status("Проверяю все таймкоды…");
     const audit=await auditCoverage(job,rows);job.coverage={...audit,frames:undefined};await putJob(job);
-    if(!audit.verified)throw Error("Проверка не пройдена: "+audit.seen+" из "+total+" кадров. Неполный сеанс не будет выдан за завершённый. Для повреждённой истории удалите только этот сеанс и извлеките заново.");
-    if(opts.ocr&&(job.ocrDone||0)<total){
-      try{
-        status("Этап 2/3 · локальное распознавание субтитров…");worker=await createOcr(opts.lang);
-        for(let n=job.ocrDone||0;n<total&&!ac.signal.aborted;n++){
-          const f=(await rows("frames",id,n,n))[0];let canvas,crop;
-          try{canvas=await savedCanvas(f.blob);crop=captionImage(canvas,opts);const answer=await bound(worker.recognize(crop),90000,"OCR не завершился вовремя.");if(ac.signal.aborted)break;await saveOcrFrame(job,f,answer.data.confidence>=30?answer.data.text.trim():"");}
-          finally{if(canvas)canvas.width=canvas.height=1;if(crop)crop.width=crop.height=1;}
-          $("progress").value=(n+1)/total;status("Этап 2/3 · OCR "+(n+1)+" из "+total+" · "+time(f.t,true));
-          if((n+1)%8===0||n+1===total){await render();await sleep(30);}
-        }
-      }catch(e){if(!ac.signal.aborted)job.textNotes.push("OCR неполный: "+e.message+". Кадры сохранены.");}
-      finally{if(worker){await worker.terminate().catch(()=>{});worker=null;}}
+    if(!audit.verified)throw Error("Проверка не пройдена. Сохранено "+audit.seen+" из "+total+" кадров. Проверьте сеанс в истории.");
+    if(opts.ocr&&(job.ocrDone||0)<total&&!ac.signal.aborted){
+      try{await readSubtitles(ac,plan);}
+      catch(e){if(!ac.signal.aborted)job.textNotes.push("OCR неполный. "+e.message+". Кадры сохранены.");}
     }
+
     if(opts.speech&&!job.speechDone&&!ac.signal.aborted){
       let pending=[];
-      try{const {transcribe}=await import("./speech.js");const f=source.file||await (await fetch(demoURL)).blob();
+      try{const {transcribe}=await import("./speech.js?v=10");const f=file;
         await transcribe(f,{language:opts.voiceLang,startTime:job.speechTime,signal:ac.signal,onProgress:s=>status("Этап 3/3 · "+s),onSegment:r=>pending.push(r),onCheckpoint:async end=>{
-          const next={...job,voice:job.voice+pending.length,speechTime:end,updated:Date.now()};await transact(["jobs","voice"],"readwrite",s=>{pending.forEach((r,i)=>s("voice").put({...r,job:id,n:job.voice+i}));s("jobs").put(next)});Object.assign(job,next);pending=[];await render();
+          const next={...job,voice:job.voice+pending.length,speechTime:end,updated:Date.now()};await transact(["jobs","voice"],"readwrite",s=>{pending.forEach((r,i)=>s("voice").put({...r,job:id,n:job.voice+i}));s("jobs").put(next)});Object.assign(job,next);pending=[];refreshProgress();
         }});
-        if(!ac.signal.aborted)job.speechDone=true;
-      }catch(e){if(e.message.includes("нет звуковой дорожки")){job.audioNote=e.message;job.speechDone=true;}else if(!ac.signal.aborted)job.textNotes.push("Речь неполная: "+e.message+". Кадры сохранены.");}
+        if(!ac.signal.aborted){job.speechDone=true;await putJob(job);}
+      }catch(e){if(e.message.includes("нет звуковой дорожки")){job.audioNote=e.message;job.speechDone=true;await putJob(job);}else if(!ac.signal.aborted)job.textNotes.push("Речь неполная: "+e.message+". Кадры сохранены.");}
     }
     if(!ac.signal.aborted){
       status("Формирую пакет исследования всего урока…");
       const [cc,voice]=await Promise.all([rows("captions",id),rows("voice",id)]);
       job.research=researchManifest(job,audit,cc,voice);
-      if(!job.visualTimeline?.complete){try{job.visualTimeline=await scanVisualTimeline(job,rows,{signal:ac.signal,onProgress:(n,total)=>{status("Локальное сравнение изображений "+n+" из "+total);$("progress").value=n/total;}});}catch(e){if(ac.signal.aborted){await putJob(job);status("Приостановлено. Кадры и текст сохранены.");return;}job.textNotes.push("Визуальная шкала неполна: "+e.message);}}
+      if(!job.visualTimeline?.complete){try{job.visualTimeline=await compareImages(ac);}catch(e){if(ac.signal.aborted){await putJob(job);status("Приостановлено. Кадры и текст сохранены.");return;}job.textNotes.push("Визуальная шкала неполна: "+e.message);}}
       if(job.visualTimeline)job.research.visualTimeline=job.visualTimeline;
       try{job.localDraft=buildLocalDraft(job.research);job.research.stages.interpretation="local_text_hints_only";job.research.stages.atlasComparison="partial_reference_index";job.research.stages.geometry=job.localDraft.candidates.length?"template_drafts":"no_supported_candidates";job.research.stages.kinematics=job.localDraft.candidates.length?"sampled_template_checks":"not_run";const ready=job.localDraft.candidates.filter(c=>c.artifacts).length;job.research.stages.print=ready?"draft_a4_ready":"not_run";job.research.stages.assemblyCinema=ready?"draft_cinema_ready":"not_run";job.research.stages.publication="review_required";}catch(e){job.textNotes.push("Черновики: "+e.message);delete job.localDraft;}
       job.complete=audit.verified&&(!opts.ocr||job.ocrDone===total)&&(!opts.speech||job.speechDone)&&!!job.visualTimeline?.complete;
       job.updated=Date.now();await putJob(job);
+      finished=job.complete;
       status((job.complete?"Готово. ":"Кадры готовы, один из дополнительных этапов неполный. ")+job.frames+" из "+total+" кадров · последний "+time(audit.last,true)+" / "+time(job.duration,true)+" · "+job.research.segments.length+" фрагментов · пакет исследования сохранён · черновиков с файлами: "+(job.localDraft?.candidates.filter(c=>c.artifacts).length||0)+". "+job.textNotes.join(" "));
     }else{await putJob(job);status("Приостановлено. Результаты сохранены.");}
   }catch(e){if(ac.signal.aborted)status("Приостановлено. Результаты сохранены.");else showError(e);}
-  finally{if(worker)await worker.terminate().catch(()=>{});if(v)releaseVideo(v);controller=null;$("progressBox").hidden=true;await render();}
+  finally{
+    controller=null;endRun(finished);$("progressBox").hidden=true;await render();
+  }
+}
+function launch(restored=null){
+  if(controller||opening||(!source&&!restored))return;
+  const key=restored?.id||fingerprint(options());
+  const start=()=>processJob(restored).catch(showError);
+  if(!navigator.locks)return start();
+  return navigator.locks.request("motion-lab:"+key,{ifAvailable:true},async lock=>{
+    if(!lock){status("Этот сеанс уже обрабатывается в другой вкладке.");return;}
+    if(restored?job?.id===key:source&&fingerprint(options())===key)await start();
+  }).catch(showError);
 }
 $("start").onclick=()=>{
-  if(controller||!source||job?.complete||!navigator.locks){processJob().catch(showError);return;}
-  const key=fingerprint(options());
-  navigator.locks.request("motion-lab:"+key,{ifAvailable:true},async lock=>{
-    if(!lock){status("Этот сеанс уже обрабатывается в другой вкладке.");return;}
-    if(source&&fingerprint(options())===key)await processJob();
-  }).catch(showError);
+  if(controller){
+    rememberRun(null);controller.abort();status("Завершаю текущую операцию…");return;
+  }
+  if(!source&&job?.complete){showResults();return;}
+  launch(!source&&canFinishSaved()?job:null);
 };
+
+function canFinishSaved(){
+  return job&&!job.complete&&job.id.startsWith("coverage-v2|")&&recoveryKind(job,lessonPlan(job).count)==="stored";
+}
+let waitingForFile=null;
+async function restoreTab(){
+  const id=pendingRun();
+  if(!id){await openSource(null);return;}
+  const saved=await getJob(id).catch(()=>null);
+  if(source||opening||controller)return;
+  if(!saved){rememberRun(null);await openSource(null);return;}
+  const kind=recoveryKind(saved,lessonPlan(saved).count);
+  job=saved;loadOptions(saved.options);
+  if(kind==="demo"){
+    await openSource(null,saved);
+    if(job?.id===id&&source?.demo)await launch();
+    return;
+  }
+  releaseVideo(player);player.removeAttribute("poster");playUi();
+  $("filename").textContent=saved.name;$("demoBadge").textContent="История";
+  $("meta").textContent="Сохранённый сеанс · "+time(saved.duration);$("backDemo").hidden=false;
+  if(kind==="ready"){
+    rememberRun(null);status("Готово. Восстановлены все результаты урока.");await render();showResults();return;
+  }
+  if(kind==="stored"){
+    status("Все кадры сохранены. Продолжаю без исходного видео…");
+    await render();await launch(saved);return;
+  }
+  waitingForFile=id;
+  status("Браузер перезагрузил вкладку. Выберите «"+saved.name+"», чтобы автоматически продолжить с сохранённого места.");
+  await render();
+}
+
 if(!location.hostname.endsWith("motion-lab-video-extractor.pages.dev"))$("aiAnalyze").parentElement.hidden=true;
 $("aiAnalyze").onclick=()=>{if(job?.coverage?.verified)openAIAnalysis(job,{modal,body,linkBlob,dialog});};
 $("localDraft").onclick=()=>{if(job?.research)openLocalDraft(job,{modal,body,linkBlob});};
@@ -301,7 +495,7 @@ async function exportForChatGPT(allowPartialSpeech=false){
   bar.setAttribute("aria-label","Подготовка архива");
   const stop=()=>ac.abort();
   dialog.addEventListener("close",stop,{once:true});
-  body.append(message,bar,element("p","Оставьте вкладку открытой. Всё собирается на устройстве."),btn("Отменить",()=>{stop();dialog.close()},"outlined"));
+  body.append(message,bar,element("p","Архив собирается на устройстве. Дождитесь скачивания файла."),btn("Отменить",()=>{stop();dialog.close()},"outlined"));
   try{
     const prepare=async()=>{
       const saved=await getJob(j.id);
@@ -410,4 +604,4 @@ $("export").onclick=async()=>{
 };
 icons();syncOptions();render().catch(showError);
 const earlySelection=pickerIds.map($).find(input=>input.files.length);
-if(earlySelection)readSelection(earlySelection);else openSource(null).catch(showError);
+if(earlySelection)readSelection(earlySelection);else restoreTab().catch(showError);

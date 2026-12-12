@@ -32,3 +32,13 @@ a.primary,.dialogopts a.primary{color:white;text-decoration:none}
   .resultTools .outlined{min-height:44px}
   .tabs{overflow-x:auto}
 }
+
+.backgroundTools{margin-top:15px;padding:14px 0 2px;border-top:1px solid var(--line);font-size:.9rem}
+.backgroundTools>strong{display:flex;align-items:center;gap:7px;font-size:.95rem}
+.backgroundTools i{color:var(--purple)}
+.backgroundTools i svg{height:17px;width:17px}
+.backgroundTools p{margin:5px 0;color:var(--mute)}
+.backgroundTools summary{padding:5px 0 7px;color:var(--purple);cursor:pointer;font-weight:600}
+.backgroundTools .toggleline{margin-top:10px;padding:10px 0}
+.backgroundTools .toggleline small{font-size:.85rem}
+#status{font-size:.9rem}

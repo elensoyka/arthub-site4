@@ -279,4 +279,7 @@ THE SOFTWARE.
 
 
 
-Externally loaded libraries: Transformers.js (Apache-2.0), Mediabunny (MPL-2.0), ONNX Runtime (MIT). Model: onnx-community/whisper-tiny.
+Mediabunny 1.30.1 (MPL-2.0), Copyright (c) 2026-present, Vanilagy and contributors. Unmodified bundle.
+Source code https://www.npmjs.com/package/mediabunny/v/1.30.1 and license https://mozilla.org/MPL/2.0/
+
+Externally loaded libraries: Transformers.js (Apache-2.0), ONNX Runtime (MIT). Model: onnx-community/whisper-tiny.

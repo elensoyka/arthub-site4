@@ -26,5 +26,9 @@
   "jszip.js": {
     "url": "https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js",
     "sha256": "acc7e41455a80765b5fd9c7ee1b8078a6d160bbbca455aeae854de65c947d59e"
+  },
+  "mediabunny.mjs": {
+    "url": "https://cdn.jsdelivr.net/npm/mediabunny@1.30.1/dist/bundles/mediabunny.min.mjs",
+    "sha256": "1faabea4f2111a9f5dbe855fbffed49f693b57aec1a7c96997457f0e0b19ba24"
   }
 }

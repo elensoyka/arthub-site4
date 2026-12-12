@@ -1,3 +1,4 @@
+import {visibleDeadline} from "./background.mjs";
 export function time(t,decimal=false){
   const ms=Math.max(0,Math.round((Number(t)||0)*1000)),s=Math.floor(ms/1000);
   const h=Math.floor(s/3600),m=Math.floor(s/60)%60,sec=s%60;
@@ -5,22 +6,22 @@ export function time(t,decimal=false){
 }
 export function bound(task,ms,label){
   let timer;
-  return Promise.race([task,new Promise((_,reject)=>timer=setTimeout(()=>reject(Error(label)),ms))]).finally(()=>clearTimeout(timer));
+  return Promise.race([task,new Promise((_,reject)=>timer=visibleDeadline(ms,()=>reject(Error(label))))]).finally(()=>timer.dispose());
 }
 export function eventOnce(el,name,ms=18000,signal){
   return new Promise((resolve,reject)=>{
     if(signal?.aborted){reject(new DOMException("Остановлено","AbortError"));return;}
     function clean(){
-      clearTimeout(timer);
+      timer.dispose();
       el.removeEventListener(name,ok);el.removeEventListener("error",bad);
       signal?.removeEventListener("abort",abort);
     }
     function ok(){clean();resolve();}
     function bad(){clean();reject(Error("Браузер не смог прочитать запись. Попробуйте MP4 с кодеком H.264."));}
     function abort(){clean();reject(new DOMException("Остановлено","AbortError"));}
-    const timer=setTimeout(()=>{
+    const timer=visibleDeadline(ms,()=>{
       clean();reject(Error(name==="loadedmetadata"?"Не удалось прочитать сведения о видео. Если файл хранится в облаке, сохраните его на устройство и выберите снова.":"Браузер не успел прочитать кадр. Откройте вкладку на переднем плане и повторите."));
-    },ms);
+    });
     el.addEventListener(name,ok,{once:true});el.addEventListener("error",bad,{once:true});
     signal?.addEventListener("abort",abort,{once:true});
   });
@@ -30,14 +31,14 @@ export async function seekTo(video,t,signal){
   if(Math.abs(video.currentTime-t)<.0005 && video.readyState>=2 && !video.seeking)return;
   const wait=eventOnce(video,"seeked",60000,signal);video.currentTime=t;await wait;
 }
-export async function decoder(url){
+export async function decoder(url,signal){
   const v=document.createElement("video");v.muted=true;v.playsInline=true;v.preload="metadata";
-  const meta=eventOnce(v,"loadedmetadata",120000);v.src=url;v.load();
+  const meta=eventOnce(v,"loadedmetadata",120000,signal);v.src=url;v.load();
   try{
     await meta;
-    if(!Number.isFinite(v.duration)){const wait=eventOnce(v,"seeked",60000);v.currentTime=1e10;await wait;await seekTo(v,0);}
+    if(!Number.isFinite(v.duration)){const wait=eventOnce(v,"seeked",60000,signal);v.currentTime=1e10;await wait;await seekTo(v,0,signal);}
     if(!Number.isFinite(v.duration)||v.duration<=0)throw Error("Не удалось определить длительность файла.");
-    if(v.readyState<2)await seekTo(v,Math.min(.001,v.duration/2));
+    if(v.readyState<2)await seekTo(v,Math.min(.001,v.duration/2),signal);
     return v;
   }catch(e){releaseVideo(v);throw e;}
 }
@@ -54,8 +55,8 @@ export function drawFrame(v,maxSide){
 }
 export const jpeg=canvas=>new Promise((resolve,reject)=>canvas.toBlob(b=>b?resolve(b):reject(Error("Недостаточно памяти для сохранения кадра.")),"image/jpeg",.87));
 export async function createOcr(lang){
-  if(!window.Tesseract)throw Error("Не загрузился модуль распознавания. Обновите страницу.");
-  const base=new URL("./vendor/",location.href).href;
+  if(!globalThis.Tesseract)throw Error("Не загрузился модуль распознавания. Обновите страницу.");
+  const base=new URL("./vendor/",import.meta.url).href;
   const worker=await bound(Tesseract.createWorker(lang,1,{workerPath:base+"worker.min.js",corePath:base+"tesseract-core-lstm.wasm.js",langPath:base,workerBlobURL:false,errorHandler:()=>{}}),90000,"Не удалось загрузить словарь OCR. Проверьте соединение и повторите.");
   await worker.setParameters({tessedit_pageseg_mode:"6",preserve_interword_spaces:"0"});
   return worker;
