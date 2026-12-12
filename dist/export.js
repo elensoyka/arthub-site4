@@ -11,29 +11,92 @@ function stamp(t){const val=time(t,true).replace(".",",");return val.split(":").
 export const srt=segments=>segments.filter(x=>x.text.trim()).map((r,i)=>[i+1,stamp(r.start)+" --> "+stamp(r.end),r.text.trim(),""].join("\n")).join("\n");
 const transcript=segments=>segments.map(x=>"["+time(x.start)+"] "+x.text).join("\n");
 export const partSize=32;
-export async function makeExport(job,kind,part=0,track="captions",update=()=>{}){
-  const base=job.name.replace(/\.[a-z0-9]{2,5}$/i,"").replace(/[^\p{L}\d_-]/gu,"-").slice(0,60)||"lesson";
+// JPEGs are already compressed. Leave headroom for the ZIP allocator, its
+// output buffer, and the video decoder (particularly on mobile browsers).
+const maxFullBytes=64*1024*1024,maxFullFrames=512;
+const baseName=job=>job.name.replace(/\.[a-z0-9]{2,5}$/i,"").replace(/[^\p{L}\d_-]/gu,"-").slice(0,60)||"lesson";
+export async function inspectExport(job,read=rows,grid=null){
+  const interval=job.options.interval, duration=job.duration;
+  const expected=grid?.count??Math.ceil(duration/interval),saved=Math.max(0,Math.min(job.frames,expected));
+  const span=(start,end)=>({firstFrame:start+1,lastFrame:end,range:grid?[grid.at(start),grid.end(end-1)]:[start*interval,Math.min(duration,end*interval)]});
+  const missingRanges=[],parts=[],storedIndexes=[];
+  let frameBytes=0;
+  for(let start=0;start<saved;start+=partSize){
+    const end=Math.min(saved,start+partSize);
+    const batch=await read("frames",job.id,start,end-1);
+    const indexes=new Set();
+    for(const f of batch){
+      if(!Number.isInteger(f.n)||f.n<start||f.n>=end||indexes.has(f.n)||!(f.blob?.size>0))continue;
+      indexes.add(f.n);frameBytes+=f.blob.size;storedIndexes.push(f.n);
+    }
+    parts.push({...span(start,end),part:parts.length+1,storedFrames:indexes.size,indexes:[...indexes].sort((a,b)=>a-b)});
+  }
+  // Walk the stored IDs, not every possible ID in a missing tail.
+  let next=0;
+  for(const n of storedIndexes.sort((a,b)=>a-b)){
+    if(n>next)missingRanges.push(span(next,n));
+    next=n+1;
+  }
+  if(next<expected)missingRanges.push(span(next,expected));
+  const storedFrames=storedIndexes.length,processingComplete=Boolean(job.complete);
+  return {source:job.name,duration,interval,processingComplete,expectedFrames:expected,
+    storedFrames,frameBytes,parts,missingRanges,framesComplete:storedFrames===expected,
+    wholeZipAvailable:storedFrames>0&&frameBytes<=maxFullBytes&&storedFrames<=maxFullFrames};
+}
+function sessionMetadata(plan){
+  const {parts,wholeZipAvailable,frameBytes,...status}=plan;
+  return {...status,availableParts:parts.map(({indexes,...rest})=>rest)};
+}
+function validFrames(rows,part){
+  const index=new Set(part.indexes),seen=new Set();
+  const result=rows.filter(f=>index.has(f.n)&&!seen.has(f.n)&&f.blob?.size>0&&seen.add(f.n)).sort((a,b)=>a.n-b.n);
+  if(result.length!==index.size)throw Error("Сеанс изменился во время экспорта. Откройте экспорт заново.");
+  return result;
+}
+export async function makeExport(job,kind,part=0,track="captions",update=()=>{},plan=null){
+  const base=baseName(job);
   if(kind==="srt"||kind==="txt"){
     const lines=await rows(track,job.id);
     return {name:base+"-"+track+"."+kind,blob:new Blob([kind==="srt"?srt(lines):transcript(lines)],{type:"text/plain;charset=utf-8"})};
   }
-  const first=part*partSize,last=Math.min(job.frames,first+partSize)-1;
-  const [frames,cc,speech]=await Promise.all([rows("frames",job.id,first,last),rows("captions",job.id),rows("voice",job.id)]);
-  const from=frames[0]?.t??first*job.options.interval,until=frames[frames.length-1]?.end??Math.min(job.duration,(last+1)*job.options.interval);
+  plan=plan||await inspectExport(job);
+  if(kind==="index")return {name:base+"-coverage.json",blob:new Blob([JSON.stringify(sessionMetadata(plan),null,2)],{type:"application/json"})};
+  const whole=kind==="zip-all";
+  if(whole&&!plan.wholeZipAvailable)throw Error("Сеанс слишком большой для одного архива. Скачайте его по частям.");
+  const selection=whole?plan.parts:[plan.parts[part]];
+  if(!selection.length||selection.some(p=>!p))throw Error("Нет сохранённых кадров для экспорта.");
+  if(!selection.some(p=>p.storedFrames))throw Error("В этой части нет сохранённых кадров.");
+  const from=selection[0].range[0],until=whole&&plan.framesComplete?job.duration:selection.at(-1).range[1];
   const between=arr=>arr.filter(x=>x.end>from&&x.start<until);
-  const caps=between(cc),voice=between(speech);
-  const name=base+"-"+String(part+1).padStart(2,"0");
-  if(kind==="zip"){
+  const [cc,speech]=await Promise.all([rows("captions",job.id),rows("voice",job.id)]);
+  const caps=whole?cc:between(cc),voice=whole?speech:between(speech);
+  const name=base+(whole?(plan.processingComplete&&plan.framesComplete?"-all":"-saved"):"-"+String(part+1).padStart(2,"0"));
+  const readPart=p=>rows("frames",job.id,p.firstFrame-1,p.lastFrame-1).then(batch=>validFrames(batch,p));
+  if(kind==="zip"||whole){
     await load("jszip.js");const z=new JSZip();
-    const manifest={source:job.name,duration:job.duration,interval:job.options.interval,range:[from,until],options:job.options,frames:[],captions:caps,speech:voice};
-    for(const f of frames){
-      const path="frames/"+String(f.n+1).padStart(5,"0")+"-"+time(f.t,true).replaceAll(":","-")+".jpg";
-      z.file(path,await f.blob.arrayBuffer());manifest.frames.push({time:f.t,path,width:f.w,height:f.h});
+    const status=sessionMetadata(plan);
+    const manifest={source:job.name,duration:job.duration,interval:plan.interval,range:[from,until],options:job.options,
+      frames:[],captions:caps,speech:voice,coverage:{...status,mode:whole?"all-saved":"part",
+        part:whole?null:part+1,expectedToExport:selection.reduce((n,p)=>n+p.storedFrames,0),
+        allStoredFrames:whole||selection[0].storedFrames===plan.storedFrames,
+        fullLesson:false,exportedFrames:0}};
+    let bytes=0;
+    for(const item of selection){
+      for(const f of await readPart(item)){
+        bytes+=f.blob.size;
+        if(whole&&bytes>maxFullBytes)throw Error("Размер сеанса изменился. Скачайте архив по частям.");
+        const path="frames/"+String(f.n+1).padStart(5,"0")+"-"+time(f.t,true).replaceAll(":","-")+".jpg";
+        z.file(path,await f.blob.arrayBuffer());manifest.frames.push({time:f.t,path,width:f.w,height:f.h});
+      }
+      if(whole)update(manifest.frames.length+" / "+plan.storedFrames+" кадров");
     }
+    manifest.coverage.exportedFrames=manifest.frames.length;
+    manifest.coverage.fullLesson=manifest.coverage.allStoredFrames&&plan.framesComplete&&plan.processingComplete;
     for(const [prefix,arr] of [["captions",caps],["speech",voice]]){if(arr.length){z.file(prefix+".srt",srt(arr));z.file(prefix+".txt",transcript(arr));}}
     z.file("lesson.json",JSON.stringify(manifest,null,2));
-    return {name:name+".zip",blob:await z.generateAsync({type:"blob",compression:"STORE"},m=>update(Math.round(m.percent)+"%"))};
+    return {name:name+".zip",blob:await z.generateAsync({type:"blob",compression:"STORE",streamFiles:true},m=>update(Math.round(m.percent)+"%"))};
   }
+  const frames=await readPart(selection[0]);
   await load("pdf-lib.js");const doc=await PDFLib.PDFDocument.create();doc.setTitle(job.name);
   for(const [i,f] of frames.entries()){
     const page=doc.addPage([595.28,841.89]);const img=await doc.embedJpg(await f.blob.arrayBuffer());

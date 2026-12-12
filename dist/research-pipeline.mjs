@@ -7,8 +7,9 @@ export function samplingPlan(duration,step){
   const count=regular+extra;
   return {count,tail,at:n=>n<regular?n*step:tail,end:n=>n+1<count?(n+1<regular?(n+1)*step:tail):duration};
 }
-export async function auditCoverage(job,readRows){
-  const plan=samplingPlan(job.duration,job.options.interval);
+export async function auditCoverage(job,readRows,{plan=samplingPlan(job.duration,job.options.interval),onFrame}={}){
+  // Older sessions stored the scheduled time only. Current sessions also
+  // require the independently recorded seek position.
   let seen=0,first=null,last=null;const missing=[],frames=[];
   for(let from=0;from<plan.count;from+=32){
     const list=await readRows("frames",job.id,from,Math.min(plan.count-1,from+31));
@@ -16,9 +17,10 @@ export async function auditCoverage(job,readRows){
     for(let n=from;n<Math.min(plan.count,from+32);n++){
       const f=map.get(n),target=plan.at(n);
       if(!f||!f.blob?.size||!Number.isFinite(f.t)||Math.abs(f.t-target)>.002||
-        !Number.isFinite(f.actualTime)||Math.abs(f.actualTime-target)>Math.min(.3,job.options.interval/2)){
+        (!plan.legacy&&(!Number.isFinite(f.actualTime)||Math.abs(f.actualTime-target)>Math.min(.3,job.options.interval/2)))){
         missing.push(n);continue;
       }
+      if(onFrame)await onFrame(f);
       seen++;if(first===null)first=f.t;last=f.t;
       frames.push({n,time:f.t,end:plan.end(n),actualTime:f.actualTime,width:f.w,height:f.h,archivePart:Math.floor(n/32)+1});
     }
