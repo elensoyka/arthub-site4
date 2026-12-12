@@ -39,7 +39,7 @@ function syncUi(){
   const running=!!controller;
   for(const id of [...inputs,"history","backDemo"])$(id).disabled=running||opening;
   for(const id of ["file","fileAny","resumeFile"])$(id).disabled=running;
-  $("fileLimit").textContent=running?"Чтобы выбрать другое видео, приостановите обработку.":"До 700 МБ на файл";
+  $("fileLimit").textContent=running?"Чтобы выбрать другое видео, приостановите обработку.":"Без установленного лимита · обработка на устройстве";
   const resumeOnly=!source&&!!job&&!opening;
   $("start").hidden=resumeOnly;
   $("resumePick").hidden=!resumeOnly;
@@ -58,7 +58,7 @@ function modal(title){if(dialog.open)dialog.close();$("dialogTitle").textContent
 function linkBlob(blob,name,label){const url=URL.createObjectURL(blob);dialogUrls.push(url);const a=element("a",label);a.href=url;a.download=name;a.className="primary";return a;}
 dialog.addEventListener("close",()=>{const urls=dialogUrls.splice(0);setTimeout(()=>urls.forEach(u=>URL.revokeObjectURL(u)),5000)});
 $("close").onclick=()=>dialog.close();
-$("help").onclick=()=>{modal("Как работать с записью");for(const s of ["1. Нажмите «Открыть видео» и выберите файл до 700 МБ. Можно открыть MP4, MOV или WebM из галереи или файлов на телефоне и iPad. Запись должна воспроизводиться в этом браузере.","2. Включите субтитры в кадре и укажите язык. Если YouTube занимает часть экрана, выберите «Настроить…» и ограничьте область двумя ползунками.","3. Запустите извлечение. Интервал задаёт и частоту OCR. Для коротких реплик выберите одну секунду. Оставьте вкладку открытой.","4. Просмотрите результаты и исправьте текст нажатием «Править». Экспортируйте JPEG, PDF, SRT или архив для Motion Lab.","История хранится в этом браузере. После перезагрузки для продолжения откройте тот же файл. Для речи при первом использовании понадобится около 65–70 МБ загрузки. Модель работает на устройстве."])body.append(element("p",s));};
+$("help").onclick=()=>{modal("Как работать с записью");for(const s of ["1. Нажмите «Открыть видео» и выберите видео любого размера, который поддерживает ваш браузер и устройство. Большие файлы обрабатываются порциями. Сохраняйте исходник для продолжения. Можно открыть MP4, MOV или WebM из галереи или файлов на телефоне и iPad. Запись должна воспроизводиться в этом браузере.","2. Включите субтитры в кадре и укажите язык. Если YouTube занимает часть экрана, выберите «Настроить…» и ограничьте область двумя ползунками.","3. Запустите извлечение. Интервал задаёт и частоту OCR. Для коротких реплик выберите одну секунду. Оставьте вкладку открытой.","4. Просмотрите результаты и исправьте текст нажатием «Править». Экспортируйте JPEG, PDF, SRT или архив для Motion Lab.","История хранится в этом браузере. После перезагрузки для продолжения откройте тот же файл. Для речи при первом использовании понадобится около 65–70 МБ загрузки. Модель работает на устройстве."])body.append(element("p",s));};
 $("workspaceNav").onclick=()=>{dialog.close();window.scrollTo({top:0,behavior:"smooth"})};
 async function showHistory(){
   modal("История на устройстве");const jobs=(await listJobs()).sort((a,b)=>b.updated-a.updated);
@@ -91,18 +91,18 @@ async function play(){if(!source)return;if(player.paused)await player.play();els
 $("play").onclick=$("stagePlay").onclick=()=>play().catch(showError);player.onclick=()=>play().catch(showError);
 $("seek").oninput=()=>{if(source&&!opening)player.currentTime=+$("seek").value;};
 $("full").onclick=async()=>{try{if(document.fullscreenElement)await document.exitFullscreen();else if(player.requestFullscreen)await player.requestFullscreen();else if(player.webkitEnterFullscreen)player.webkitEnterFullscreen();else status("Полный экран недоступен в этом браузере.");}catch(e){showError(e);}};
-const maxVideoBytes=700_000_000;
 function fileNotice(text,isError=false){
   $("fileNotice").textContent=text;
   $("fileNotice").dataset.error=String(isError);
 }
 function sizeLabel(bytes){
-  return (bytes/1_000_000).toLocaleString("ru",{maximumFractionDigits:1})+" МБ";
+  const gigabytes=bytes>=1_000_000_000;
+  return (bytes/(gigabytes?1_000_000_000:1_000_000)).toLocaleString("ru",{maximumFractionDigits:2})+(gigabytes?" ГБ":" МБ");
 }
 async function openSource(file,wanted=null){
   if(controller)return;
-  if(file && (!file.size || file.size>maxVideoBytes)){
-    const reason=file.size?"Размер превышает предел 700 МБ.":"Файл пуст. Выберите исходную запись.";
+  if(file && !file.size){
+    const reason="Файл пуст. Выберите исходную запись.";
     fileNotice(file.name+" · "+reason,true);
     return;
   }

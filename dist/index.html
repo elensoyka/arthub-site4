@@ -1,10 +1,10 @@
-<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#191924"><meta name="description" content="Извлечение кадров, субтитров и речи из записи экрана на вашем устройстве."><title>Motion Lab · Video Extractor</title><link rel="icon" href="./mark.svg"><link rel="stylesheet" href="./style.css?v=2"><script defer src="./vendor/tesseract.js"></script><script type="module" src="./app.js?v=7"></script></head>
+<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#191924"><meta name="description" content="Извлечение кадров, субтитров и речи из записи экрана на вашем устройстве."><title>Motion Lab · Video Extractor</title><link rel="icon" href="./mark.svg"><link rel="stylesheet" href="./style.css?v=2"><script defer src="./vendor/tesseract.js"></script><script type="module" src="./app.js?v=8"></script></head>
 <body>
 <header><div class="nav wrap"><a class="brand" href="./" aria-label="Motion Lab — на главную"><img src="./mark.svg" alt="">Motion Lab</a><nav><button id="workspaceNav" class="navbtn current"><i data-i="grid"></i>Мастерская</button><button class="navbtn" id="history"><i data-i="history"></i>История</button></nav><span class="local"><b></b>Локальная обработка</span><button class="help iconbtn" id="help" aria-label="Справка"><i data-i="help"></i></button></div></header>
 <main class="wrap">
 <section class="intro"><div><h1>Video Extractor<span>.</span></h1><p>Извлекайте кадры, субтитры и речь из записей экрана.</p></div><div class="source-picker">
 <label class="primary native-picker"><i data-i="upload"></i><span>Открыть видео</span><input id="file" type="file" accept="video/*" aria-label="Открыть видео" aria-describedby="fileLimit"></label>
-<small id="fileLimit">До 700 МБ на файл</small>
+<small id="fileLimit">Без установленного лимита · обработка на устройстве</small>
 <div id="fileNotice" role="status" aria-live="polite"></div>
 <details class="picker-help"><summary>Не открывается выбор видео?</summary><p>Попробуйте системный выбор из всех файлов.</p>
 <input id="fileAny" type="file" aria-label="Выбрать из всех файлов" aria-describedby="fileLimit">
