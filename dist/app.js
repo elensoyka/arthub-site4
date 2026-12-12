@@ -3,6 +3,7 @@ import {getJob,listJobs,putJob,rows,saveFrame,saveText,transact} from "./store.j
 import {time,bound,eventOnce,seekTo,decoder,releaseVideo,drawFrame,jpeg,createOcr} from "./media.js?v=2";
 import {captionImage} from "./caption-image.js";
 import {makeExport,partSize} from "./export.js";
+import {openAIAnalysis} from "./ai-analysis.js";
 const $=id=>document.getElementById(id), player=$("player"),dialog=$("dialog"),body=$("dialogBody");
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 function element(tag,text,cls){const node=document.createElement(tag);if(text!==undefined)node.textContent=text;if(cls)node.className=cls;return node;}
@@ -41,6 +42,7 @@ function syncUi(){
   $("start").disabled=opening||(!source&&!job)||exporting;
   $("start").querySelector("span").textContent=running?"Приостановить":!source&&job?"Выбрать исходное видео":job&&!job.complete&&source&&job.id===fingerprint(options())?"Продолжить обработку":job?.complete&&source&&job.id===fingerprint(options())?"Показать результаты":"Извлечь кадры";
   $("export").disabled=running||!job?.frames||exporting;
+  $("aiAnalyze").disabled=running||!job?.frames||exporting;
   document.querySelectorAll("[data-tab]").forEach(b=>{b.querySelector("b").textContent=job?.[b.dataset.tab]||0;b.setAttribute("aria-selected",String(b.dataset.tab===tab));});
 }
 function modal(title){if(dialog.open)dialog.close();$("dialogTitle").textContent=title;body.replaceChildren();dialog.showModal();}
@@ -224,6 +226,7 @@ $("start").onclick=()=>{
     if(source&&fingerprint(options())===key)await processJob();
   }).catch(showError);
 };
+$("aiAnalyze").onclick=()=>openAIAnalysis(job,{modal,body,linkBlob,dialog});
 $("export").onclick=()=>{
   if(!job)return;const j=job;modal("Экспорт результатов");const count=Math.ceil(j.frames/partSize);const part=element("select");
   if(count>1){body.append(element("p","Для экономии памяти PDF и ZIP разделены на части по "+partSize+" кадра."));for(let i=0;i<count;i++){const o=element("option","Кадры "+(i*partSize+1)+"–"+Math.min(j.frames,(i+1)*partSize));o.value=i;part.append(o);}body.append(part);}
