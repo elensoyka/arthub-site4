@@ -104,3 +104,14 @@ export function assemblyHTML(result){
  const pose=a=>result.poses.find(p=>p.angle===a);
  return '<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Motion Lab · V-fold draft</title><style>body{font:16px system-ui;max-width:760px;margin:24px auto;padding:12px}svg{width:100%;height:auto;max-height:340px}section{border-top:1px solid #bbb;padding:12px}button{padding:10px}</style><h1>Assembly Cinema · черновик</h1><p>Геометрия шаблона из движка. Не подтверждённая реконструкция видео. Печатать выкройку в масштабе 100%.</p><section><h2>1. Вырезать деталь</h2>'+svgPattern(result)+'<p>Рез по чёрной внешней линии. Пунктир — сгиб. Серые области — клеевые клапаны.</p></section><section><h2>2. Сформировать центральный сгиб и клапаны</h2>'+poseSVG(pose(90))+'</section><section><h2>3. Разметить склейку на раскрытой основе A4</h2>'+svgMount(result)+'<p>Серые области показывают позиции клапанов, рассчитанные в открытом состоянии. Перед склейкой проверьте бумажный макет.</p></section><section><h2>4. Проверить раскрытие и закрытие</h2><input id="angle" type="range" min="0" max="12" value="6"><output id="label">90°</output><div id="view"></div><script>const frames='+JSON.stringify(result.poses.slice(0,13).map(p=>poseSVG(p)))+';const slider=document.getElementById("angle"),view=document.getElementById("view"),label=document.getElementById("label");function draw(){view.innerHTML=frames[+slider.value];label.textContent=15*+slider.value+"°"}slider.oninput=draw;draw();</script><p>Положения рассчитаны движком с шагом 15°. Это не непрерывная проверка столкновений.</p></section></html>';
 }
+
+// The artifacts are generated before the job is marked done, then kept in IndexedDB.
+export function attachArtifacts(plan,E){
+ for(const c of plan.candidates){
+  if(!c.checks.passed)continue;
+  try{const r=draftProject(E,c.type,c.params,c.id);if(!r.passed)throw Error("Engine validation changed");c.artifacts={"studio.json":JSON.stringify(r.project,null,2),"motion.json":JSON.stringify({unit:"mm",poses:r.poses,validation:r.validation}),"pattern-A4.svg":svgPattern(r),"pattern-A4.pdf":patternPDF(r),"mount-A4.svg":svgMount(r),"assembly.html":assemblyHTML(r),"validation.json":JSON.stringify(c.checks,null,2)};}
+  catch(e){delete c.artifacts;c.status="artifact_generation_failed";c.artifactError=e.message;}
+ }
+ plan.artifactVersion=1;return plan;
+}
+export function indexOnly(plan){return {...plan,candidates:plan.candidates.map(({artifacts,...c})=>({...c,files:Object.keys(artifacts||{})}))};}
