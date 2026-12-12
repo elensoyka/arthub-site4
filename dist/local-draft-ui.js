@@ -14,6 +14,7 @@ export function openLocalDraft(job,{modal,body,linkBlob},fixture=false){
  if(!fixture){job.localDraft=plan;void putJob(job).catch(()=>{});}
  body.append(el("p","$0 API · Локальная обработка. "+(fixture?"Синтетический V-fold, не видео.":"Черновики предложены по словам из всей расшифровки. Это не визуальное распознавание и не проверенное соответствие уроку.")),el("p","Кандидатов: "+plan.candidates.length+" · Неоднозначных записей: "+plan.unresolved.length+" · Публикация: только после проверки."));
  if(plan.atlasComparison.references.length)body.append(el("p","Справочные варианты из Atlas (частичный индекс): "+plan.atlasComparison.references.map(r=>"№"+r.lesson+" "+r.label.split("|")[0]).join("; ")));
+ if(!fixture&&job.research.visualTimeline){const v=job.research.visualTimeline;body.append(el("p","Визуальная шкала: "+v.scanned+" / "+v.expected+" кадров · "+v.keyframes.length+" ключевых моментов · "+v.changes.length+" заметных изменений. Это сравнение пикселей, а не определение типа механизма."));}
  if(!plan.candidates.length)body.append(el("p","Нет однозначной текстовой подсказки для поддерживаемого V-fold. Геометрия не выдумывается. Можно скачать пакет доказательств или отдельно проверить контрольную модель."));
  body.append(linkBlob(new Blob([JSON.stringify(plan,null,2)],{type:"application/json"}),"atlas-draft-index.json","Скачать индекс черновиков"));
  for(const c of plan.candidates){

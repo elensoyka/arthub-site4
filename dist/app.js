@@ -7,6 +7,7 @@ import {openAIAnalysis} from "./ai-analysis.js";
 import {samplingPlan,auditCoverage,researchManifest} from "./research-pipeline.mjs";
 import {saveCapturedFrame,saveOcrFrame} from "./store.js";
 import {buildLocalDraft,openLocalDraft} from "./local-draft-ui.js";
+import {scanVisualTimeline} from "./visual-timeline.mjs";
 const $=id=>document.getElementById(id), player=$("player"),dialog=$("dialog"),body=$("dialogBody");
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 function element(tag,text,cls){const node=document.createElement(tag);if(text!==undefined)node.textContent=text;if(cls)node.className=cls;return node;}
@@ -253,10 +254,12 @@ async function processJob(){
       status("Формирую пакет исследования всего урока…");
       const [cc,voice]=await Promise.all([rows("captions",id),rows("voice",id)]);
       job.research=researchManifest(job,audit,cc,voice);
+      if(!job.visualTimeline?.complete){try{job.visualTimeline=await scanVisualTimeline(job,rows,{signal:ac.signal,onProgress:(n,total)=>{status("Локальное сравнение изображений "+n+" из "+total);$("progress").value=n/total;}});}catch(e){if(ac.signal.aborted){await putJob(job);status("Приостановлено. Кадры и текст сохранены.");return;}job.textNotes.push("Визуальная шкала неполна: "+e.message);}}
+      if(job.visualTimeline)job.research.visualTimeline=job.visualTimeline;
       try{job.localDraft=buildLocalDraft(job.research);job.research.stages.interpretation="local_text_hints_only";job.research.stages.atlasComparison="partial_reference_index";job.research.stages.geometry=job.localDraft.candidates.length?"template_drafts":"no_supported_candidates";job.research.stages.kinematics=job.localDraft.candidates.length?"sampled_template_checks":"not_run";job.research.stages.publication="review_required";}catch(e){job.textNotes.push("Черновики: "+e.message);delete job.localDraft;}
-      job.complete=audit.verified&&(!opts.ocr||job.ocrDone===total)&&(!opts.speech||job.speechDone);
+      job.complete=audit.verified&&(!opts.ocr||job.ocrDone===total)&&(!opts.speech||job.speechDone)&&!!job.visualTimeline?.complete;
       job.updated=Date.now();await putJob(job);
-      status((job.complete?"Готово. ":"Кадры готовы, текст неполный. ")+job.frames+" из "+total+" кадров · последний "+time(audit.last,true)+" / "+time(job.duration,true)+" · "+job.research.segments.length+" фрагментов · пакет исследования сохранён. "+job.textNotes.join(" "));
+      status((job.complete?"Готово. ":"Кадры готовы, один из дополнительных этапов неполный. ")+job.frames+" из "+total+" кадров · последний "+time(audit.last,true)+" / "+time(job.duration,true)+" · "+job.research.segments.length+" фрагментов · пакет исследования сохранён. "+job.textNotes.join(" "));
     }else{await putJob(job);status("Приостановлено. Результаты сохранены.");}
   }catch(e){if(ac.signal.aborted)status("Приостановлено. Результаты сохранены.");else showError(e);}
   finally{if(worker)await worker.terminate().catch(()=>{});if(v)releaseVideo(v);controller=null;$("progressBox").hidden=true;await render();}
