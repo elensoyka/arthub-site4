@@ -36,3 +36,18 @@ export async function saveFrame(job,frame,caption) {
   Object.assign(job,next);
 }
 export const saveText=(type,record)=>transact([type],"readwrite",s=>s(type).put(record));
+
+// Capture and OCR are separate atomic checkpoints: OCR never discards captured frames.
+export async function saveCapturedFrame(job,frame){
+  const next={...job,frames:frame.n+1,updated:Date.now()};
+  await transact(["jobs","frames"],"readwrite",s=>{s("frames").put({...frame,job:job.id});s("jobs").put(next)});
+  Object.assign(job,next);
+}
+export async function saveOcrFrame(job,frame,caption){
+  const text=caption.trim().replace(/[ \t]+/g," "),previous=job.lastCaption;
+  const same=!!text&&previous?.text===text&&previous.nFrame===frame.n-1;
+  const cap=text?{job:job.id,n:same?previous.n:job.captions,start:same?previous.start:frame.t,end:frame.end,text,nFrame:frame.n}:null;
+  const next={...job,ocrDone:frame.n+1,captions:job.captions+(cap&&!same?1:0),lastCaption:cap,updated:Date.now()};
+  await transact(["jobs","captions"],"readwrite",s=>{if(cap)s("captions").put(cap);s("jobs").put(next)});
+  Object.assign(job,next);
+}

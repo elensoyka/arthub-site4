@@ -19,7 +19,7 @@ export async function makeExport(job,kind,part=0,track="captions",update=()=>{})
   }
   const first=part*partSize,last=Math.min(job.frames,first+partSize)-1;
   const [frames,cc,speech]=await Promise.all([rows("frames",job.id,first,last),rows("captions",job.id),rows("voice",job.id)]);
-  const from=first*job.options.interval,until=Math.min(job.duration,(last+1)*job.options.interval);
+  const from=frames[0]?.t??first*job.options.interval,until=frames[frames.length-1]?.end??Math.min(job.duration,(last+1)*job.options.interval);
   const between=arr=>arr.filter(x=>x.end>from&&x.start<until);
   const caps=between(cc),voice=between(speech);
   const name=base+"-"+String(part+1).padStart(2,"0");
