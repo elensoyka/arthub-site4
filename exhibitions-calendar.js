@@ -72,7 +72,7 @@
   }
 
   function publicTitle(event) {
-    const text = lang === 'en' ? event.title_en || event.title_ru : event.title_ru || event.title_en;
+    const text = lang === 'ka' ? event.title_ka || event.title_en || event.title_ru : lang === 'en' ? event.title_en || event.title_ru : event.title_ru || event.title_en;
     return (text || '').split(/\n|<br\s*\/?>/i)[0].replace(/<[^>]*>/g, '').replace(/&amp;/g, '&').trim();
   }
 

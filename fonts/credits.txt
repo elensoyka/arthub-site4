@@ -1,0 +1,20 @@
+ArtHub Tbilisi  /  Шрифты  /  Fonts  /  შრიფტები
+
+Onest © 2021 The Onest Project Authors
+https://github.com/googlefonts/onest
+SIL Open Font License 1.1  https://arthubtbilisi.com/fonts/OFL-Onest.txt
+
+Vasek Italic © 2022 Designgsta
+https://www.behance.net/Designgsta
+Free for commercial and non-commercial use.
+https://arthubtbilisi.com/fonts/Vasek.txt
+
+Noto Sans Georgian © 2022 The Noto Project Authors
+https://github.com/notofonts/georgian
+SIL Open Font License 1.1  https://arthubtbilisi.com/fonts/OFL-Noto.txt
+
+DM Niko Nikoladze © 2019 David Maisuradze, GePRA
+https://calligraphy.ge/en/fonts/
+https://calligraphy.ge/wp-content/uploads/2026/05/DM-Niko-Nikoladze.ttf
+Unmodified original font. Creative Commons Attribution-ShareAlike 3.0 Unported
+https://creativecommons.org/licenses/by-sa/3.0/
