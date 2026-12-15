@@ -5,17 +5,11 @@
 .ah-landing #kids{padding-bottom:0}
 .ah-landing #courses{padding-block-start:clamp(36px,4vw,62px);--ah-section-inset:clamp(36px,4vw,62px)}
 #courses .ah-editor-heading{margin-bottom:24px}
-.ah-catalogue{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px;align-items:stretch}
-.ah-workshop{display:grid;grid-template-columns:minmax(130px,35%) 1fr;align-items:stretch;overflow:hidden;min-width:0;border-radius:20px;border:1px solid #d5dfef;background:#fff;color:#162d56}
-.ah-workshop-text{align-self:center;padding:clamp(18px,1.65vw,28px);min-width:0}
-.ah-workshop-image{margin:0;width:100%;height:100%;min-height:208px;max-height:310px;display:block;object-fit:cover;object-position:50% 46%;border-radius:0}
-.ah-workshop h3,.ah-open-heading{font:800 clamp(25px,2.2vw,35px)/1.08 'Roboto Condensed',sans-serif;letter-spacing:-.018em;color:#153ebf;overflow-wrap:break-word;margin:0}
-.ah-workshop p{margin:9px 0 0;font:550 16px/1.48 Manrope,system-ui,sans-serif}
-.ah-workshop .ah-fee{font-weight:760;font-size:15px}
-.ah-workshop .ah-wait-note{color:#475979;font-size:14px;margin-top:12px}
-.ah-workshop.ah-text-only{grid-template-columns:1fr;background:#f2f6ff}
-.ah-workshop.ah-text-only .ah-short{max-width:49ch;color:#2c4365}
-.ah-open-heading{grid-column:1/-1;margin:24px 0 4px;font-size:clamp(28px,3.2vw,48px)}
+/* Use exactly the same grid, body and breakpoints as the after-school cards. */
+.ah-offer > img.ah-workshop-image{display:block;width:100%;height:auto;aspect-ratio:3 / 4;object-fit:cover;object-position:50% 46%;border-radius:0;flex:none}
+.ah-workshop.ah-text-only .ah-workshop-text{justify-content:center}
+.ah-workshop.ah-text-only .ah-short{color:#2c4365}
+.ah-open-heading{font:800 clamp(28px,3.2vw,48px)/1.1 'Roboto Condensed',sans-serif;letter-spacing:-.018em;color:#153ebf;overflow-wrap:break-word;grid-column:1/-1;margin:24px 0 4px}
 .ah-open-note{display:none}
 .ah-workshop-contact{display:flex;align-items:center;flex-wrap:wrap;gap:15px 22px;margin-top:24px;padding-block:20px;border-block:1px solid #d5dfef;font-size:16px}
 .ah-workshop-contact b{flex:1 1 300px}
@@ -44,13 +38,8 @@ html[lang=ka] .topbar .nav{gap:12px;font-size:14px}
  .ah-landing .topbar #site-navigation.is-open{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:2px 10px}
  .ah-landing .topbar #site-navigation a{padding:11px 3px;white-space:normal;overflow-wrap:anywhere}
 }
-@media(max-width:960px){.ah-catalogue{grid-template-columns:1fr}.ah-workshop-image{min-height:175px;max-height:260px}.course-detail .topbar{flex-wrap:wrap;gap:8px}}
+@media(max-width:960px){.course-detail .topbar{flex-wrap:wrap;gap:8px}}
 @media(max-width:700px){
- .ah-catalogue{gap:14px}
- .ah-workshop:not(.ah-text-only){grid-template-columns:1fr}
- .ah-workshop-image{min-height:0;max-height:390px;aspect-ratio:4/3;height:auto;width:100%;object-position:50% 42%}
- .ah-workshop h3{font-size:28px}
- .ah-workshop-text{padding:19px 18px}
  .ah-workshop-contact{align-items:flex-start;flex-direction:column}
  .ah-workshop-contact b{flex:auto}
  .topbar .header-actions{display:flex;align-items:center;gap:7px}
@@ -65,6 +54,6 @@ html[lang=ka] .topbar .nav{gap:12px;font-size:14px}
  html[lang=ka] .ah-editor-heading h2,html[lang=ka] .ah-room h3{font-size:clamp(26px,7vw,36px)}
  html[lang=ka] .ah-service-hero h1{font-size:clamp(26px,6.8vw,38px)}
  html[lang=ka] .ah-editor-eyebrow{font-size:14px}
- .ah-workshop p{line-height:1.45}
+
 }
 @media(max-width:365px){.ah-landing .header-actions{gap:4px}.ah-landing .ah-menu-toggle{font-size:12px;padding-inline:5px}.topbar .ah-page-languages{gap:3px;font-size:13px}.ah-landing .topbar .brand-star-image{width:18px;height:18px;margin-left:0}}
